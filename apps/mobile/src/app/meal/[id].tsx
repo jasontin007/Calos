@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -24,7 +24,6 @@ import {
   ChevronRight,
   Clock,
   Heart,
-  ImageOff,
   Pencil,
   Plus,
   Sparkles,
@@ -200,7 +199,7 @@ function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
 
 export default function MealDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const { t } = useTranslation();
   const router = useRouter();
 
@@ -233,6 +232,11 @@ export default function MealDetailScreen() {
   const [refineNote, setRefineNote] = useState<string | null>(null);
 
   const [thumbValid, setThumbValid] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [showDateTime, setShowDateTime] = useState(false);
+  const [noteEditing, setNoteEditing] = useState(false);
+  const [expandedItemIndex, setExpandedItemIndex] = useState<number | null>(null);
+  const initialSnapshotRef = useRef<string | null>(null);
 
   const locale = profile?.locale ?? 'zh-TW';
   const unitSystem = profile?.unitSystem ?? 'metric';
@@ -257,8 +261,7 @@ export default function MealDetailScreen() {
           setMealType(found.mealType);
           setUserNote(found.userNote ?? '');
           setIsFavorite(found.isFavorite);
-          setItems(
-            found.items.map((it) => ({
+          const loadedItems = found.items.map((it) => ({
               id: it.id,
               name: it.name,
               portionLabel: it.portionLabel,
@@ -269,8 +272,16 @@ export default function MealDetailScreen() {
               baseCarbsG: it.baseCarbsG,
               baseFatG: it.baseFatG,
               sortOrder: it.sortOrder,
-            }))
-          );
+            }));
+          setItems(loadedItems);
+          initialSnapshotRef.current = JSON.stringify({
+            title: found.title,
+            dateKey: found.dateKey,
+            timeText: extractTimeHHmm(found.eatenAt),
+            mealType: found.mealType,
+            userNote: found.userNote ?? '',
+            items: loadedItems,
+          });
         }
         setLoading(false);
       })
@@ -309,6 +320,32 @@ export default function MealDetailScreen() {
 
   const totals = useMemo(() => computeMealTotals(items), [items]);
 
+  const isDirty = useMemo(() => {
+    if (!meal || initialSnapshotRef.current === null) {
+      return false;
+    }
+    return (
+      JSON.stringify({ title, dateKey, timeText, mealType, userNote, items }) !==
+      initialSnapshotRef.current
+    );
+  }, [meal, title, dateKey, timeText, mealType, userNote, items]);
+
+  const metaDateLabel = useMemo(() => {
+    if (!isValidCalendarDateKey(dateKey)) {
+      return dateKey;
+    }
+    const [y, m, d] = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+    const dt = new Date(y, m - 1, d);
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        month: 'short',
+        day: 'numeric',
+      }).format(dt);
+    } catch {
+      return dateKey;
+    }
+  }, [dateKey, locale]);
+
   const handleToggleFavorite = useCallback(async () => {
     if (!db || !meal) {
       return;
@@ -336,6 +373,7 @@ export default function MealDetailScreen() {
 
   const handleAddItem = useCallback(() => {
     setValidationError(null);
+    setExpandedItemIndex(items.length);
     setItems((prev) => [
       ...prev,
       {
@@ -350,7 +388,7 @@ export default function MealDetailScreen() {
         sortOrder: prev.length,
       },
     ]);
-  }, [locale]);
+  }, [locale, items.length]);
 
   const handleRefine = useCallback(async () => {
     if (!meal || !deviceId || isRefining || saving) {
@@ -710,188 +748,260 @@ export default function MealDetailScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {meal.photoLocalUri ? (
-              <BentoEntrance index={0}>
-                <View
-                  style={[
-                    styles.photoCard,
-                    {
-                      backgroundColor: colors.glassSurface,
-                      borderColor: colors.glassBorder,
-                    },
-                  ]}
-                >
-                  {thumbValid && resolvedThumbUri ? (
+            <BentoEntrance index={0}>
+              <View
+                style={[
+                  styles.heroCard,
+                  { borderColor: colors.glassBorder },
+                ]}
+              >
+                {thumbValid && resolvedThumbUri ? (
+                  <>
                     <Image
                       source={{ uri: resolvedThumbUri }}
-                      style={styles.photoImage}
+                      style={StyleSheet.absoluteFill}
                       resizeMode="cover"
                       onError={() => setThumbValid(false)}
                     />
+                    <LinearGradient
+                      colors={[
+                        'rgba(4, 18, 24, 0.55)',
+                        'rgba(4, 18, 24, 0.82)',
+                      ]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 0, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  </>
+                ) : (
+                  <LinearGradient
+                    colors={
+                      isDark
+                        ? ['rgba(16, 185, 129, 0.28)', 'rgba(14, 116, 144, 0.30)']
+                        : ['rgba(16, 185, 129, 0.20)', 'rgba(14, 165, 233, 0.20)']
+                    }
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                )}
+                <View style={styles.heroContent}>
+                  {editingTitle ? (
+                    <TextInput
+                      value={title}
+                      onChangeText={setTitle}
+                      onBlur={() => setEditingTitle(false)}
+                      autoFocus
+                      returnKeyType="done"
+                      onSubmitEditing={() => setEditingTitle(false)}
+                      placeholder={t('review.mealTitleLabel')}
+                      placeholderTextColor={
+                        thumbValid ? 'rgba(255,255,255,0.6)' : colors.textSecondary
+                      }
+                      style={[
+                        styles.heroTitleInput,
+                        {
+                          color: thumbValid ? '#FFFFFF' : colors.textPrimary,
+                          borderBottomColor: colors.brandPrimary,
+                        },
+                      ]}
+                    />
                   ) : (
-                    <View style={styles.missingThumb}>
-                      <ImageOff size={24} color={colors.textSecondary} />
+                    <Pressable
+                      onPress={() => {
+                        hapticSelection();
+                        setEditingTitle(true);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('review.mealTitleLabel')}
+                      style={styles.heroTitleRow}
+                    >
                       <Text
+                        numberOfLines={1}
                         style={[
-                          styles.missingThumbText,
-                          { color: colors.textSecondary },
+                          styles.heroTitle,
+                          {
+                            color: thumbValid
+                              ? '#A7F3D0'
+                              : colors.brandPrimary,
+                          },
                         ]}
                       >
-                        {t('mealDetail.missingPhoto')}
+                        {title.trim() || meal.title}
                       </Text>
-                    </View>
+                      <Pencil
+                        size={12}
+                        color={
+                          thumbValid ? 'rgba(255,255,255,0.65)' : colors.textSecondary
+                        }
+                      />
+                    </Pressable>
                   )}
-                </View>
-              </BentoEntrance>
-            ) : null}
 
-            <BentoEntrance index={0}>
-              <View style={styles.metaRow}>
-                <GlassCard radius={RADII.pill} contentStyle={styles.badge}>
-                  <Text
-                    style={[styles.badgeText, { color: colors.textSecondary }]}
+                  <View style={styles.heroKcalRow}>
+                    <Text
+                      style={[
+                        styles.heroKcalVal,
+                        tabularNums(),
+                        { color: thumbValid ? '#FFFFFF' : colors.textPrimary },
+                      ]}
+                    >
+                      {Math.round(totals.totalCalories)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.heroKcalUnit,
+                        {
+                          color: thumbValid
+                            ? 'rgba(255,255,255,0.7)'
+                            : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {t('common.kcal')}
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      hapticSelection();
+                      setShowDateTime((prev) => !prev);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('mealDetail.loggedAt')}
+                    style={styles.heroMetaRow}
                   >
-                    {t('mealDetail.sourceType')}:{' '}
+                    <Text
+                      style={[
+                        styles.heroMeta,
+                        tabularNums(),
+                        {
+                          color: thumbValid
+                            ? 'rgba(255,255,255,0.85)'
+                            : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {t(`today.${mealType}`)} · {metaDateLabel} {timeText}
+                    </Text>
+                    <Pencil
+                      size={11}
+                      color={
+                        thumbValid ? 'rgba(255,255,255,0.6)' : colors.textSecondary
+                      }
+                    />
+                  </Pressable>
+
+                  <View style={styles.macroTilesRow}>
+                    {(
+                      [
+                        ['common.protein', totals.totalProteinG, colors.macroProtein],
+                        ['common.carbs', totals.totalCarbsG, colors.macroCarbs],
+                        ['common.fat', totals.totalFatG, colors.macroFat],
+                      ] as const
+                    ).map(([labelKey, value, color]) => (
+                      <View
+                        key={labelKey}
+                        style={[
+                          styles.macroTile,
+                          {
+                            backgroundColor: thumbValid
+                              ? 'rgba(255,255,255,0.10)'
+                              : colors.glassInner,
+                            borderColor: thumbValid
+                              ? 'rgba(255,255,255,0.16)'
+                              : colors.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.macroTileVal,
+                            tabularNums(),
+                            { color },
+                          ]}
+                        >
+                          {value}g
+                        </Text>
+                        <Text
+                          style={[
+                            styles.macroTileLbl,
+                            {
+                              color: thumbValid
+                                ? 'rgba(255,255,255,0.75)'
+                                : colors.textSecondary,
+                            },
+                          ]}
+                        >
+                          {t(labelKey)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.heroSource,
+                      {
+                        color: thumbValid
+                          ? 'rgba(255,255,255,0.55)'
+                          : colors.textSecondary,
+                      },
+                    ]}
+                  >
                     {t(mapSourceBadgeKey(meal.sourceType))}
+                    {meal.photoLocalUri && !thumbValid
+                      ? ` · ${t('mealDetail.missingPhoto')}`
+                      : ''}
                   </Text>
-                </GlassCard>
+                </View>
               </View>
             </BentoEntrance>
 
             <BentoEntrance index={1}>
-              <GlassCard
-                variant="hero"
-                radius={RADII.xxl}
-                contentStyle={styles.totalsCard}
-              >
-                <View style={styles.heroKcalRow}>
-                  <Text
-                    style={[
-                      styles.heroKcalVal,
-                      tabularNums(),
-                      { color: colors.brandPrimary },
-                    ]}
-                  >
-                    {Math.round(totals.totalCalories)}
-                  </Text>
-                  <Text
-                    style={[styles.heroKcalUnit, { color: colors.textSecondary }]}
-                  >
-                    {t('common.kcal')}
-                  </Text>
-                </View>
+              <View style={styles.mealTypesRow}>
+                {MEAL_TYPES.map((mt) => {
+                  const active = mealType === mt;
+                  return (
+                    <Pressable
+                      key={mt}
+                      onPress={() => {
+                        hapticSelection();
+                        setMealType(mt);
+                      }}
+                      style={({ pressed }) => [
+                        styles.mealTypeChip,
+                        {
+                          backgroundColor: active
+                            ? colors.brandPrimary
+                            : colors.glassSurface,
+                          borderColor: active
+                            ? colors.brandPrimary
+                            : colors.glassBorder,
+                          transform: [{ scale: pressed ? 0.95 : 1 }],
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.mealTypeText,
+                          {
+                            color: active
+                              ? colors.textInverse
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {t(`today.${mt}`)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-                <View style={styles.macroTilesRow}>
-                  <View
-                    style={[
-                      styles.macroTile,
-                      {
-                        backgroundColor: colors.glassInner,
-                        borderColor: colors.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.macroTileLbl,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      {t('common.protein')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.macroTileVal,
-                        tabularNums(),
-                        { color: colors.macroProtein },
-                      ]}
-                    >
-                      {totals.totalProteinG}g
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.macroTile,
-                      {
-                        backgroundColor: colors.glassInner,
-                        borderColor: colors.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.macroTileLbl,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      {t('common.carbs')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.macroTileVal,
-                        tabularNums(),
-                        { color: colors.macroCarbs },
-                      ]}
-                    >
-                      {totals.totalCarbsG}g
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.macroTile,
-                      {
-                        backgroundColor: colors.glassInner,
-                        borderColor: colors.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.macroTileLbl,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      {t('common.fat')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.macroTileVal,
-                        tabularNums(),
-                        { color: colors.macroFat },
-                      ]}
-                    >
-                      {totals.totalFatG}g
-                    </Text>
-                  </View>
-                </View>
-              </GlassCard>
-            </BentoEntrance>
-
-            <BentoEntrance index={2}>
-              <GlassCard radius={RADII.xl} contentStyle={styles.card}>
-                <Text style={[styles.label, { color: colors.textSecondary }]}>
-                  {t('review.mealTitleLabel')}
-                </Text>
-                <TextInput
-                  value={title}
-                  onChangeText={setTitle}
-                  style={[
-                    styles.titleInput,
-                    {
-                      backgroundColor: colors.glassInner,
-                      color: colors.textPrimary,
-                      borderColor: colors.glassBorder,
-                    },
-                  ]}
-                />
-
-                <View style={styles.dateTimeGrid}>
+              {showDateTime && (
+                <View style={[styles.dateTimeGrid, styles.dateTimeExpanded]}>
                   <View style={styles.dateTimeCol}>
-                    <Text
-                      style={[styles.label, { color: colors.textSecondary }]}
-                    >
-                      {t('review.dateLabel')}
-                    </Text>
                     <View
                       style={[
                         styles.stepperBox,
@@ -942,11 +1052,6 @@ export default function MealDetailScreen() {
                   </View>
 
                   <View style={styles.dateTimeCol}>
-                    <Text
-                      style={[styles.label, { color: colors.textSecondary }]}
-                    >
-                      {t('review.timeLabel')}
-                    </Text>
                     <View
                       style={[
                         styles.stepperBox,
@@ -996,68 +1101,7 @@ export default function MealDetailScreen() {
                     </View>
                   </View>
                 </View>
-
-                <Text style={[styles.label, { color: colors.textSecondary }]}>
-                  {t('review.mealTypeLabel')}
-                </Text>
-                <View style={styles.mealTypesRow}>
-                  {MEAL_TYPES.map((mt) => {
-                    const active = mealType === mt;
-                    return (
-                      <Pressable
-                        key={mt}
-                        onPress={() => {
-                          hapticSelection();
-                          setMealType(mt);
-                        }}
-                        style={({ pressed }) => [
-                          styles.mealTypeChip,
-                          {
-                            backgroundColor: active
-                              ? colors.brandPrimary
-                              : colors.glassInner,
-                            borderColor: active
-                              ? colors.brandPrimary
-                              : colors.glassBorder,
-                            transform: [{ scale: pressed ? 0.95 : 1 }],
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.mealTypeText,
-                            {
-                              color: active
-                                ? colors.textInverse
-                                : colors.textSecondary,
-                            },
-                          ]}
-                        >
-                          {t(`today.${mt}`)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <Text style={[styles.label, { color: colors.textSecondary }]}>
-                  {t('trends.notePlaceholder')}
-                </Text>
-                <TextInput
-                  value={userNote}
-                  onChangeText={setUserNote}
-                  placeholder={t('common.optional')}
-                  placeholderTextColor={colors.textSecondary}
-                  style={[
-                    styles.noteInput,
-                    {
-                      backgroundColor: colors.glassInner,
-                      color: colors.textPrimary,
-                      borderColor: colors.glassBorder,
-                    },
-                  ]}
-                />
-              </GlassCard>
+              )}
             </BentoEntrance>
 
             <View style={styles.itemsHeader}>
@@ -1071,11 +1115,7 @@ export default function MealDetailScreen() {
                 }}
                 style={({ pressed }) => [
                   styles.addItemBtn,
-                  {
-                    backgroundColor: colors.brandPrimarySoft,
-                    borderColor: colors.brandPrimary,
-                    transform: [{ scale: pressed ? 0.95 : 1 }],
-                  },
+                  { opacity: pressed ? 0.7 : 1 },
                 ]}
               >
                 <Plus size={14} color={colors.brandPrimary} />
@@ -1087,14 +1127,6 @@ export default function MealDetailScreen() {
               </Pressable>
             </View>
 
-            <View style={styles.itemsHintRow}>
-              <Pencil size={12} color={colors.textSecondary} />
-              <Text
-                style={[styles.itemsHintText, { color: colors.textSecondary }]}
-              >
-                {t('review.itemsEditableHint')}
-              </Text>
-            </View>
 
             {isRefining && (
               <AiScanningOverlay
@@ -1104,33 +1136,90 @@ export default function MealDetailScreen() {
               />
             )}
 
-            <View style={styles.itemsList}>
-              {items.map((item, index) => (
-                <BentoEntrance
-                  key={`${index}-${item.id ?? 'item'}`}
-                  index={3 + index}
+            <BentoEntrance index={2}>
+              <GlassCard radius={RADII.xl} contentStyle={styles.itemsCard}>
+                {items.map((item, index) => (
+                  <View
+                    key={`${index}-${item.id ?? 'item'}`}
+                    style={
+                      index > 0
+                        ? [
+                            styles.itemDivider,
+                            { borderTopColor: colors.glassBorder },
+                          ]
+                        : undefined
+                    }
+                  >
+                    <FoodItemRow
+                      item={item}
+                      unitSystem={unitSystem}
+                      variant="compact"
+                      expanded={expandedItemIndex === index}
+                      onToggleExpand={() =>
+                        setExpandedItemIndex((prev) =>
+                          prev === index ? null : index
+                        )
+                      }
+                      onChange={(updated) => handleUpdateItem(index, updated)}
+                      onDelete={() => handleDeleteItem(index)}
+                      canDelete={items.length > 1}
+                    />
+                  </View>
+                ))}
+              </GlassCard>
+            </BentoEntrance>
+
+            {noteEditing ? (
+              <TextInput
+                value={userNote}
+                onChangeText={setUserNote}
+                onBlur={() => setNoteEditing(false)}
+                autoFocus
+                multiline
+                placeholder={t('trends.notePlaceholder')}
+                placeholderTextColor={colors.textSecondary}
+                style={[
+                  styles.noteInput,
+                  {
+                    backgroundColor: colors.glassInner,
+                    color: colors.textPrimary,
+                    borderColor: colors.glassBorder,
+                  },
+                ]}
+              />
+            ) : userNote.trim().length > 0 ? (
+              <Pressable
+                onPress={() => setNoteEditing(true)}
+                accessibilityRole="button"
+                accessibilityLabel={t('mealDetail.addNote')}
+              >
+                <Text
+                  style={[styles.noteText, { color: colors.textSecondary }]}
                 >
-                  <FoodItemRow
-                    item={item}
-                    unitSystem={unitSystem}
-                    onChange={(updated) => handleUpdateItem(index, updated)}
-                    onDelete={() => handleDeleteItem(index)}
-                    canDelete={items.length > 1}
-                  />
-                </BentoEntrance>
-              ))}
-            </View>
+                  {userNote}
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  hapticSelection();
+                  setNoteEditing(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={t('mealDetail.addNote')}
+                style={styles.addNoteRow}
+              >
+                <Plus size={14} color={colors.textSecondary} />
+                <Text
+                  style={[styles.addNoteText, { color: colors.textSecondary }]}
+                >
+                  {t('mealDetail.addNote')}
+                </Text>
+              </Pressable>
+            )}
 
             <BentoEntrance index={3 + items.length}>
               <GlassCard radius={RADII.xl} contentStyle={styles.card}>
-                <View style={styles.refineHeader}>
-                  <Sparkles size={15} color={colors.brandPrimary} />
-                  <Text
-                    style={[styles.sectionTitle, { color: colors.textPrimary }]}
-                  >
-                    {t('review.refineSectionTitle')}
-                  </Text>
-                </View>
 
                 {bannerError && (
                   <StatusBanner
@@ -1231,26 +1320,9 @@ export default function MealDetailScreen() {
               </GlassCard>
             </BentoEntrance>
 
-            <Pressable
-              onPress={handleDeleteMeal}
-              style={({ pressed }) => [
-                styles.deleteBottomBtn,
-                {
-                  backgroundColor: colors.statusOverSoft,
-                  borderColor: colors.statusOver,
-                  transform: [{ scale: pressed ? 0.98 : 1 }],
-                },
-              ]}
-            >
-              <Trash2 size={16} color={colors.statusOver} />
-              <Text
-                style={[styles.deleteBottomText, { color: colors.statusOver }]}
-              >
-                {t('mealDetail.deleteMeal')}
-              </Text>
-            </Pressable>
           </ScrollView>
 
+          {(isDirty || validationError) && (
           <View
             style={[
               styles.footer,
@@ -1299,6 +1371,7 @@ export default function MealDetailScreen() {
               </LinearGradient>
             </Pressable>
           </View>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </View>
@@ -1365,54 +1438,16 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingBottom: SPACING.xxxl,
   },
-  photoCard: {
-    height: 184,
-    borderRadius: RADII.xxl,
-    overflow: 'hidden',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photoImage: {
-    width: '100%',
-    height: '100%',
-  },
-  missingThumb: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-  },
-  missingThumbText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  badge: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 5,
-  },
-  badgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  totalsCard: {
-    padding: SPACING.lg,
-    gap: SPACING.md,
-  },
   heroKcalRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    justifyContent: 'center',
     gap: SPACING.xs,
   },
   heroKcalVal: {
-    fontSize: 34,
+    fontSize: 52,
     fontWeight: '900',
-    lineHeight: 40,
+    lineHeight: 58,
+    letterSpacing: -1.5,
   },
   heroKcalUnit: {
     fontSize: 14,
@@ -1442,18 +1477,6 @@ const styles = StyleSheet.create({
   card: {
     padding: SPACING.md + 2,
     gap: SPACING.sm,
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  titleInput: {
-    borderWidth: 1,
-    borderRadius: RADII.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm + 2,
-    fontSize: 16,
-    fontWeight: '700',
   },
   noteInput: {
     borderWidth: 1,
@@ -1501,9 +1524,9 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
   },
   mealTypeChip: {
-    flex: 1,
     alignItems: 'center',
     paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
     borderRadius: RADII.pill,
     borderWidth: 1,
   },
@@ -1518,44 +1541,22 @@ const styles = StyleSheet.create({
     marginTop: SPACING.xs,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   addItemBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: SPACING.md,
     paddingVertical: 6,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
   },
   addItemText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  itemsHintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: -4,
-  },
-  itemsHintText: {
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 16,
-  },
   errorText: {
     fontSize: 13,
     fontWeight: '600',
-  },
-  itemsList: {
-    gap: SPACING.sm,
-  },
-  refineHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
   },
   refineNoteBox: {
     borderWidth: 1,
@@ -1594,20 +1595,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  deleteBottomBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderWidth: 1,
-    borderRadius: RADII.pill,
-    paddingVertical: SPACING.md,
-    marginTop: SPACING.sm,
-  },
-  deleteBottomText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
   footer: {
     padding: SPACING.md,
     borderTopWidth: 1,
@@ -1628,5 +1615,70 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontSize: 16,
     fontWeight: '700',
+  },
+  heroCard: {
+    borderRadius: RADII.xxl,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  heroContent: {
+    padding: SPACING.xl,
+    gap: SPACING.sm,
+  },
+  heroTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+  },
+  heroTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  heroTitleInput: {
+    fontSize: 15,
+    fontWeight: '700',
+    borderBottomWidth: 1,
+    paddingVertical: 2,
+    alignSelf: 'stretch',
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+  },
+  heroMeta: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  heroSource: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  dateTimeExpanded: {
+    marginTop: SPACING.sm,
+  },
+  itemsCard: {
+    paddingVertical: SPACING.xs,
+  },
+  itemDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  addNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: SPACING.xs,
+    paddingHorizontal: 2,
+  },
+  addNoteText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  noteText: {
+    fontSize: 14,
+    lineHeight: 20,
+    paddingHorizontal: 2,
   },
 });

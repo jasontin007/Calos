@@ -107,6 +107,7 @@
     "favoriteRemoved": "已取消常用餐點",
     "deleteConfirmTitle": "刪除此筆餐點？",
     "deleteConfirmBody": "刪除後無法復原，本機縮圖也會一併移除。",
+    "addNote": "加備註",
     "missingPhoto": "無本機縮圖",
     "mealDeleted": "已刪除「{{title}}」",
     "mealRestored": "已復原餐點",

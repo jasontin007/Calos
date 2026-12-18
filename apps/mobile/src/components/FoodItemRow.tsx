@@ -49,6 +49,12 @@ export interface FoodItemRowProps {
   onChange: (updated: MealItemDraft) => void;
   onDelete: () => void;
   canDelete?: boolean;
+  /** 'compact' renders a one-line summary row that expands to edit controls.
+   *  Defaults to the original card layout (used by the review screen). */
+  variant?: 'card' | 'compact';
+  /** Controlled expansion for compact variant; falls back to internal state. */
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 const MULTIPLIERS = [0.5, 1, 1.5] as const;
@@ -64,11 +70,22 @@ export function FoodItemRow({
   onChange,
   onDelete,
   canDelete = true,
+  variant = 'card',
+  expanded: expandedProp,
+  onToggleExpand,
 }: FoodItemRowProps) {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
-  const [expanded, setExpanded] = useState(false);
+  const [expandedInternal, setExpandedInternal] = useState(false);
+  const expanded = expandedProp ?? expandedInternal;
+  const toggleExpanded = () => {
+    if (onToggleExpand) {
+      onToggleExpand();
+    } else {
+      setExpandedInternal((prev) => !prev);
+    }
+  };
   const [nameFocused, setNameFocused] = useState(false);
   const [portionFocused, setPortionFocused] = useState(false);
 
@@ -444,6 +461,447 @@ export function FoodItemRow({
 
   const prefixText = prefixRef.current.trim();
 
+  const numericEditGrid = (
+
+    <View
+      style={[
+        styles.editGrid,
+        { borderTopColor: colors.glassBorder },
+      ]}
+    >
+      {Math.abs(item.quantityMultiplier - 1) >= 0.01 && (
+        <Text style={[styles.baseUnitHint, { color: colors.textSecondary }]}>
+          {t('review.baseUnitHint')}
+        </Text>
+      )}
+      <View style={styles.gridRow}>
+        <View style={styles.fieldCol}>
+          <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+            {t('review.calories')}
+          </Text>
+          <TextInput
+            value={calText}
+            onFocus={() => {
+              focusedNumFieldRef.current = 'calories';
+            }}
+            onChangeText={(txt) => {
+              setCalText(txt);
+              const num = Number.parseFloat(txt);
+              if (Number.isFinite(num) && num >= 0) {
+                onChange({ ...item, baseCalories: round1(num) });
+              }
+            }}
+            onBlur={() => handleNumericBlur('calories', calText)}
+            keyboardType="decimal-pad"
+            style={[
+              styles.numInput,
+              tabularNums(),
+              {
+                backgroundColor: colors.glassInner,
+                color: colors.textPrimary,
+                borderColor: colors.glassBorder,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.fieldCol}>
+          <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+            {unitSystem === 'imperial'
+              ? `${t('review.grams')} (${t('common.oz')})`
+              : `${t('review.grams')} (${t('common.grams')})`}
+          </Text>
+          <TextInput
+            value={gramsText}
+            onFocus={() => {
+              focusedNumFieldRef.current = 'grams';
+            }}
+            onChangeText={(txt) => {
+              setGramsText(txt);
+              if (txt.trim() === '') {
+                onChange({ ...item, estimatedGrams: null });
+                return;
+              }
+              const num = Number.parseFloat(txt);
+              if (Number.isFinite(num) && num >= 0) {
+                const gramsVal =
+                  unitSystem === 'imperial' ? round1(ozToG(num)) : round1(num);
+                onChange({ ...item, estimatedGrams: gramsVal });
+              }
+            }}
+            onBlur={() => handleNumericBlur('grams', gramsText)}
+            keyboardType="decimal-pad"
+            placeholder="-"
+            placeholderTextColor={colors.textSecondary}
+            style={[
+              styles.numInput,
+              tabularNums(),
+              {
+                backgroundColor: colors.glassInner,
+                color: colors.textPrimary,
+                borderColor: colors.glassBorder,
+              },
+            ]}
+          />
+        </View>
+      </View>
+
+      <View style={styles.gridRow}>
+        <View style={styles.fieldCol}>
+          <Text style={[styles.fieldLabel, { color: colors.macroProtein }]}>
+            {t('review.protein')}
+          </Text>
+          <TextInput
+            value={proteinText}
+            onFocus={() => {
+              focusedNumFieldRef.current = 'protein';
+            }}
+            onChangeText={(txt) => {
+              setProteinText(txt);
+              const num = Number.parseFloat(txt);
+              if (Number.isFinite(num) && num >= 0) {
+                onChange({ ...item, baseProteinG: round1(num) });
+              }
+            }}
+            onBlur={() => handleNumericBlur('protein', proteinText)}
+            keyboardType="decimal-pad"
+            style={[
+              styles.numInput,
+              tabularNums(),
+              {
+                backgroundColor: colors.glassInner,
+                color: colors.textPrimary,
+                borderColor: colors.glassBorder,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.fieldCol}>
+          <Text style={[styles.fieldLabel, { color: colors.macroCarbs }]}>
+            {t('review.carbs')}
+          </Text>
+          <TextInput
+            value={carbsText}
+            onFocus={() => {
+              focusedNumFieldRef.current = 'carbs';
+            }}
+            onChangeText={(txt) => {
+              setCarbsText(txt);
+              const num = Number.parseFloat(txt);
+              if (Number.isFinite(num) && num >= 0) {
+                onChange({ ...item, baseCarbsG: round1(num) });
+              }
+            }}
+            onBlur={() => handleNumericBlur('carbs', carbsText)}
+            keyboardType="decimal-pad"
+            style={[
+              styles.numInput,
+              tabularNums(),
+              {
+                backgroundColor: colors.glassInner,
+                color: colors.textPrimary,
+                borderColor: colors.glassBorder,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.fieldCol}>
+          <Text style={[styles.fieldLabel, { color: colors.macroFat }]}>
+            {t('review.fat')}
+          </Text>
+          <TextInput
+            value={fatText}
+            onFocus={() => {
+              focusedNumFieldRef.current = 'fat';
+            }}
+            onChangeText={(txt) => {
+              setFatText(txt);
+              const num = Number.parseFloat(txt);
+              if (Number.isFinite(num) && num >= 0) {
+                onChange({ ...item, baseFatG: round1(num) });
+              }
+            }}
+            onBlur={() => handleNumericBlur('fat', fatText)}
+            keyboardType="decimal-pad"
+            style={[
+              styles.numInput,
+              tabularNums(),
+              {
+                backgroundColor: colors.glassInner,
+                color: colors.textPrimary,
+                borderColor: colors.glassBorder,
+              },
+            ]}
+          />
+        </View>
+      </View>
+    </View>
+  );
+
+  if (variant === 'compact') {
+    const subParts = [
+      item.portionLabel.trim(),
+      massLabel,
+      `${t('common.proteinShort')} ${scaled.proteinG}g ${t('common.carbsShort')} ${scaled.carbsG}g ${t('common.fatShort')} ${scaled.fatG}g`,
+    ].filter((part): part is string => Boolean(part && part.length > 0));
+    return (
+      <View>
+        <Pressable
+          onPress={() => {
+            hapticSelection();
+            toggleExpanded();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={item.name}
+          style={({ pressed }) => [
+            styles.compactRow,
+            { opacity: pressed ? 0.75 : 1 },
+          ]}
+        >
+          <View style={styles.compactNameCol}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.compactName,
+                {
+                  color:
+                    item.name.trim().length === 0
+                      ? colors.statusOver
+                      : colors.textPrimary,
+                },
+              ]}
+            >
+              {item.name.trim() || t('review.itemName')}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.compactSub,
+                tabularNums(),
+                { color: colors.textSecondary },
+              ]}
+            >
+              {subParts.join(' · ')}
+            </Text>
+          </View>
+          <Animated.View style={kcalPopStyle}>
+            <Text
+              style={[
+                styles.scaledKcal,
+                tabularNums(),
+                { color: colors.brandPrimary },
+              ]}
+            >
+              {roundedScaledKcal} {t('common.kcal')}
+            </Text>
+          </Animated.View>
+          <Animated.View style={chevronStyle}>
+            <ChevronDown size={17} color={colors.textSecondary} />
+          </Animated.View>
+        </Pressable>
+
+        {expanded && (
+          <View style={styles.compactEdit}>
+            <View
+              style={[
+                styles.editableBox,
+                styles.nameBox,
+                {
+                  backgroundColor: colors.glassInner,
+                  borderColor:
+                    item.name.trim().length === 0
+                      ? colors.statusOver
+                      : nameFocused
+                        ? colors.brandPrimary
+                        : colors.glassBorder,
+                },
+              ]}
+            >
+              <TextInput
+                value={item.name}
+                onChangeText={(text) => onChange({ ...item, name: text })}
+                onFocus={() => setNameFocused(true)}
+                onBlur={() => setNameFocused(false)}
+                placeholder={t('review.itemName')}
+                placeholderTextColor={colors.textSecondary}
+                style={[styles.nameInput, { color: colors.textPrimary }]}
+              />
+              <Pencil
+                size={13}
+                color={nameFocused ? colors.brandPrimary : colors.textSecondary}
+              />
+            </View>
+
+            <View style={styles.compactControlsRow}>
+              <View style={styles.portionRow}>
+                {prefixText.length > 0 && (
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.unitText, { color: colors.textSecondary }]}
+                  >
+                    {prefixText}
+                  </Text>
+                )}
+                <View
+                  style={[
+                    styles.qtyBox,
+                    {
+                      backgroundColor: colors.glassInner,
+                      borderColor: isPortionInvalid
+                        ? colors.statusOver
+                        : portionFocused
+                          ? colors.brandPrimary
+                          : colors.glassBorder,
+                    },
+                  ]}
+                >
+                  <TextInput
+                    value={qtyText}
+                    onChangeText={handleQtyChange}
+                    onFocus={() => {
+                      isQtyFocusedRef.current = true;
+                      setPortionFocused(true);
+                    }}
+                    onBlur={handleQtyBlur}
+                    keyboardType="decimal-pad"
+                    placeholder="1"
+                    placeholderTextColor={colors.textSecondary}
+                    style={[
+                      styles.qtyInput,
+                      tabularNums(),
+                      { color: colors.textPrimary },
+                    ]}
+                  />
+                </View>
+                {unitDisplay.length > 0 && (
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.unitDisplayText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {unitDisplay}
+                  </Text>
+                )}
+                <View style={styles.stepperGroup}>
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() => handleStepPortion(-1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="-"
+                    style={({ pressed }) => [
+                      styles.stepperBtn,
+                      {
+                        backgroundColor: colors.glassInner,
+                        borderColor: colors.glassBorder,
+                        opacity: pressed ? 0.72 : 1,
+                        transform: [{ scale: pressed ? 0.92 : 1 }],
+                      },
+                    ]}
+                  >
+                    <Minus size={13} color={colors.textPrimary} />
+                  </Pressable>
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() => handleStepPortion(1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="+"
+                    style={({ pressed }) => [
+                      styles.stepperBtn,
+                      {
+                        backgroundColor: colors.glassInner,
+                        borderColor: colors.glassBorder,
+                        opacity: pressed ? 0.72 : 1,
+                        transform: [{ scale: pressed ? 0.92 : 1 }],
+                      },
+                    ]}
+                  >
+                    <Plus size={13} color={colors.textPrimary} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.multiplierGroup}>
+                {!isPresetMultiplier && (
+                  <View
+                    style={[
+                      styles.multChip,
+                      {
+                        backgroundColor: colors.brandPrimary,
+                        borderColor: colors.brandPrimary,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.multText,
+                        tabularNums(),
+                        { color: colors.textInverse },
+                      ]}
+                    >
+                      {formatQuantityNumber(item.quantityMultiplier)}x
+                    </Text>
+                  </View>
+                )}
+                {MULTIPLIERS.map((mult) => {
+                  const active = Math.abs(item.quantityMultiplier - mult) < 0.01;
+                  return (
+                    <Pressable
+                      key={mult}
+                      onPress={() => handleSelectMultiplier(mult)}
+                      style={({ pressed }) => [
+                        styles.multChip,
+                        {
+                          backgroundColor: active
+                            ? colors.brandPrimary
+                            : colors.glassInner,
+                          borderColor: active
+                            ? colors.brandPrimary
+                            : colors.glassBorder,
+                          transform: [{ scale: pressed ? 0.94 : 1 }],
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.multText,
+                          tabularNums(),
+                          {
+                            color: active
+                              ? colors.textInverse
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {mult}x
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {canDelete && (
+                <Pressable
+                  hitSlop={8}
+                  onPress={onDelete}
+                  style={styles.iconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('common.delete')}
+                >
+                  <Trash2 size={16} color={colors.statusOver} />
+                </Pressable>
+              )}
+            </View>
+            {numericEditGrid}
+          </View>
+        )}
+      </View>
+    );
+  }
+
   return (
     <GlassCard radius={18} contentStyle={styles.card}>
       <View style={styles.topRow}>
@@ -597,7 +1055,7 @@ export function FoodItemRow({
               hitSlop={8}
               onPress={() => {
                 hapticSelection();
-                setExpanded((prev) => !prev);
+                toggleExpanded();
               }}
               style={styles.iconBtn}
               accessibilityRole="button"
@@ -710,188 +1168,43 @@ export function FoodItemRow({
         </View>
       </View>
 
-      {expanded && (
-        <View
-          style={[
-            styles.editGrid,
-            { borderTopColor: colors.glassBorder },
-          ]}
-        >
-          {Math.abs(item.quantityMultiplier - 1) >= 0.01 && (
-            <Text style={[styles.baseUnitHint, { color: colors.textSecondary }]}>
-              {t('review.baseUnitHint')}
-            </Text>
-          )}
-          <View style={styles.gridRow}>
-            <View style={styles.fieldCol}>
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                {t('review.calories')}
-              </Text>
-              <TextInput
-                value={calText}
-                onFocus={() => {
-                  focusedNumFieldRef.current = 'calories';
-                }}
-                onChangeText={(txt) => {
-                  setCalText(txt);
-                  const num = Number.parseFloat(txt);
-                  if (Number.isFinite(num) && num >= 0) {
-                    onChange({ ...item, baseCalories: round1(num) });
-                  }
-                }}
-                onBlur={() => handleNumericBlur('calories', calText)}
-                keyboardType="decimal-pad"
-                style={[
-                  styles.numInput,
-                  tabularNums(),
-                  {
-                    backgroundColor: colors.glassInner,
-                    color: colors.textPrimary,
-                    borderColor: colors.glassBorder,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.fieldCol}>
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                {unitSystem === 'imperial'
-                  ? `${t('review.grams')} (${t('common.oz')})`
-                  : `${t('review.grams')} (${t('common.grams')})`}
-              </Text>
-              <TextInput
-                value={gramsText}
-                onFocus={() => {
-                  focusedNumFieldRef.current = 'grams';
-                }}
-                onChangeText={(txt) => {
-                  setGramsText(txt);
-                  if (txt.trim() === '') {
-                    onChange({ ...item, estimatedGrams: null });
-                    return;
-                  }
-                  const num = Number.parseFloat(txt);
-                  if (Number.isFinite(num) && num >= 0) {
-                    const gramsVal =
-                      unitSystem === 'imperial' ? round1(ozToG(num)) : round1(num);
-                    onChange({ ...item, estimatedGrams: gramsVal });
-                  }
-                }}
-                onBlur={() => handleNumericBlur('grams', gramsText)}
-                keyboardType="decimal-pad"
-                placeholder="-"
-                placeholderTextColor={colors.textSecondary}
-                style={[
-                  styles.numInput,
-                  tabularNums(),
-                  {
-                    backgroundColor: colors.glassInner,
-                    color: colors.textPrimary,
-                    borderColor: colors.glassBorder,
-                  },
-                ]}
-              />
-            </View>
-          </View>
-
-          <View style={styles.gridRow}>
-            <View style={styles.fieldCol}>
-              <Text style={[styles.fieldLabel, { color: colors.macroProtein }]}>
-                {t('review.protein')}
-              </Text>
-              <TextInput
-                value={proteinText}
-                onFocus={() => {
-                  focusedNumFieldRef.current = 'protein';
-                }}
-                onChangeText={(txt) => {
-                  setProteinText(txt);
-                  const num = Number.parseFloat(txt);
-                  if (Number.isFinite(num) && num >= 0) {
-                    onChange({ ...item, baseProteinG: round1(num) });
-                  }
-                }}
-                onBlur={() => handleNumericBlur('protein', proteinText)}
-                keyboardType="decimal-pad"
-                style={[
-                  styles.numInput,
-                  tabularNums(),
-                  {
-                    backgroundColor: colors.glassInner,
-                    color: colors.textPrimary,
-                    borderColor: colors.glassBorder,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.fieldCol}>
-              <Text style={[styles.fieldLabel, { color: colors.macroCarbs }]}>
-                {t('review.carbs')}
-              </Text>
-              <TextInput
-                value={carbsText}
-                onFocus={() => {
-                  focusedNumFieldRef.current = 'carbs';
-                }}
-                onChangeText={(txt) => {
-                  setCarbsText(txt);
-                  const num = Number.parseFloat(txt);
-                  if (Number.isFinite(num) && num >= 0) {
-                    onChange({ ...item, baseCarbsG: round1(num) });
-                  }
-                }}
-                onBlur={() => handleNumericBlur('carbs', carbsText)}
-                keyboardType="decimal-pad"
-                style={[
-                  styles.numInput,
-                  tabularNums(),
-                  {
-                    backgroundColor: colors.glassInner,
-                    color: colors.textPrimary,
-                    borderColor: colors.glassBorder,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.fieldCol}>
-              <Text style={[styles.fieldLabel, { color: colors.macroFat }]}>
-                {t('review.fat')}
-              </Text>
-              <TextInput
-                value={fatText}
-                onFocus={() => {
-                  focusedNumFieldRef.current = 'fat';
-                }}
-                onChangeText={(txt) => {
-                  setFatText(txt);
-                  const num = Number.parseFloat(txt);
-                  if (Number.isFinite(num) && num >= 0) {
-                    onChange({ ...item, baseFatG: round1(num) });
-                  }
-                }}
-                onBlur={() => handleNumericBlur('fat', fatText)}
-                keyboardType="decimal-pad"
-                style={[
-                  styles.numInput,
-                  tabularNums(),
-                  {
-                    backgroundColor: colors.glassInner,
-                    color: colors.textPrimary,
-                    borderColor: colors.glassBorder,
-                  },
-                ]}
-              />
-            </View>
-          </View>
-        </View>
-      )}
+      {expanded && numericEditGrid}
     </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
+  compactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.md + 2,
+    paddingVertical: SPACING.md,
+  },
+  compactNameCol: {
+    flex: 1,
+    gap: 2,
+  },
+  compactName: {
+    fontSize: 15.5,
+    fontWeight: '700',
+  },
+  compactSub: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  compactEdit: {
+    paddingHorizontal: SPACING.md + 2,
+    paddingBottom: SPACING.md,
+    gap: SPACING.sm,
+  },
+  compactControlsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
   card: {
     padding: SPACING.md,
     gap: SPACING.sm,

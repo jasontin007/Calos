@@ -107,6 +107,7 @@
     "favoriteRemoved": "Removed from Favorites",
     "deleteConfirmTitle": "Delete this meal?",
     "deleteConfirmBody": "This meal and its local thumbnail will be permanently removed.",
+    "addNote": "Add note",
     "missingPhoto": "No local thumbnail",
     "mealDeleted": "Deleted {{title}}",
     "mealRestored": "Meal restored",

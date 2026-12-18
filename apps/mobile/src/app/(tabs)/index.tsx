@@ -1,0 +1,1010 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  Extrapolation,
+  cancelAnimation,
+  interpolate,
+  useAnimatedReaction,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { Flame, Plus, Utensils } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import {
+  calculateStreak,
+  type DailyCalorieSummary,
+  type Meal,
+} from '@calos/shared';
+import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
+import { BentoEntrance } from '../../components/BentoEntrance';
+import { CalorieRing } from '../../components/CalorieRing';
+import { GlassCard } from '../../components/GlassCard';
+import { MacroProgressBar } from '../../components/MacroProgressBar';
+import { MealCard } from '../../components/MealCard';
+import { WeekStrip } from '../../components/WeekStrip';
+import {
+  deleteMeal,
+  getDailySummaries,
+  getMealsByDate,
+  toggleFavorite,
+  type DailyNutritionSummary,
+} from '../../db/repositories/mealsRepo';
+import {
+  hapticMedium,
+  hapticSelection,
+  hapticSuccess,
+  hapticWarning,
+} from '../../services/haptics';
+import { deleteThumbnail } from '../../services/image-service';
+import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
+import { useToastStore } from '../../store/useToastStore';
+import { useTheme } from '../../theme/ThemeProvider';
+import {
+  BENTO_SPRING_SNAPPY,
+  RADII,
+  SPACING,
+  TYPOGRAPHY,
+  tabularNums,
+} from '../../theme/tokens';
+
+const UNDO_DELETE_DELAY_MS = 4000;
+
+const WEEKDAY_NAMES_ZH = [
+  '星期日',
+  '星期一',
+  '星期二',
+  '星期三',
+  '星期四',
+  '星期五',
+  '星期六',
+] as const;
+
+const WEEKDAY_NAMES_EN = [
+  'Sun',
+  'Mon',
+  'Tue',
+  'Wed',
+  'Thu',
+  'Fri',
+  'Sat',
+] as const;
+
+function formatHeaderEyebrowDate(dateKey: string, locale: string): string {
+  const parts = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return dateKey;
+  }
+  const [y, m, d] = parts;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (locale.startsWith('zh')) {
+    return `${m}月${d}日 · ${WEEKDAY_NAMES_ZH[dt.getUTCDay()]}`;
+  }
+  const monthShort = dt.toLocaleDateString('en-US', {
+    month: 'short',
+    timeZone: 'UTC',
+  });
+  return `${monthShort} ${d} · ${WEEKDAY_NAMES_EN[dt.getUTCDay()]}`;
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const parts = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return getLocalDateKey();
+  }
+  const [y, m, d] = parts;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yyyy = String(dt.getUTCFullYear()).padStart(4, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export default function TodayScreen() {
+  const { colors } = useTheme();
+  const { t } = useTranslation();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
+
+  const db = useAppStore((s) => s.db);
+  const profile = useAppStore((s) => s.profile);
+  const selectedDateKey = useAppStore((s) => s.selectedDateKey);
+  const dataVersion = useAppStore((s) => s.dataVersion);
+  const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
+  const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
+  const showToast = useToastStore((s) => s.showToast);
+
+  const [meals, setMeals] = useState<Meal[]>([]);
+  const [dailySummaries, setDailySummaries] = useState<DailyNutritionSummary[]>(
+    []
+  );
+  const [loading, setLoading] = useState(true);
+  const [loadedDateKey, setLoadedDateKey] = useState<string | null>(null);
+  const [todayKey, setTodayKey] = useState(() => getLocalDateKey());
+  const [stickyVisible, setStickyVisible] = useState(false);
+  const [pendingDeleteMap, setPendingDeleteMap] = useState<
+    Record<string, Meal>
+  >({});
+
+  const pendingDeletesRef = useRef<
+    Map<string, { meal: Meal; timer: ReturnType<typeof setTimeout> }>
+  >(new Map());
+  const committingDeletesRef = useRef<Set<string>>(new Set());
+  const scrollRef = useRef<Animated.ScrollView | null>(null);
+
+  const scrollY = useSharedValue(0);
+  const heroShiftX = useSharedValue(0);
+  const emptyFloatY = useSharedValue(0);
+  const flamePulse = useSharedValue(0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      cancelAnimation(emptyFloatY);
+      emptyFloatY.value = 0;
+      return;
+    }
+    emptyFloatY.value = withRepeat(
+      withTiming(-6, { duration: 1800, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true
+    );
+    return () => {
+      cancelAnimation(emptyFloatY);
+    };
+  }, [reducedMotion, emptyFloatY]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const latest = getLocalDateKey();
+      setTodayKey((prev) => (prev === latest ? prev : latest));
+    }, [])
+  );
+
+  const flushPendingDeletes = useCallback(async () => {
+    if (!db || pendingDeletesRef.current.size === 0) {
+      return;
+    }
+    const entries = Array.from(pendingDeletesRef.current.entries());
+    pendingDeletesRef.current.clear();
+
+    for (const [id, entry] of entries) {
+      clearTimeout(entry.timer);
+      committingDeletesRef.current.add(id);
+    }
+
+    for (const [id, entry] of entries) {
+      try {
+        await deleteMeal(db, entry.meal.id);
+        await deleteThumbnail(entry.meal.photoLocalUri);
+      } finally {
+        committingDeletesRef.current.delete(id);
+      }
+    }
+    bumpDataVersion();
+  }, [db, bumpDataVersion]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        void flushPendingDeletes();
+      }
+    });
+    return () => {
+      subscription.remove();
+      void flushPendingDeletes();
+    };
+  }, [flushPendingDeletes]);
+
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+
+  useEffect(() => {
+    if (!db) {
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      getMealsByDate(db, selectedDateKey),
+      getDailySummaries(db),
+    ])
+      .then(([rows, summaries]) => {
+        if (!cancelled) {
+          const filtered = rows.filter(
+            (row) =>
+              !pendingDeletesRef.current.has(row.id) &&
+              !committingDeletesRef.current.has(row.id)
+          );
+          setMeals(filtered);
+          setDailySummaries(summaries);
+          setLoadedDateKey(selectedDateKey);
+          setLoading(false);
+          setPendingDeleteMap((prev) => {
+            const keys = Object.keys(prev);
+            if (keys.length === 0) {
+              return prev;
+            }
+            let changed = false;
+            const next: Record<string, Meal> = {};
+            for (const id of keys) {
+              if (
+                pendingDeletesRef.current.has(id) ||
+                committingDeletesRef.current.has(id)
+              ) {
+                next[id] = prev[id];
+              } else {
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMeals([]);
+          setLoadedDateKey(selectedDateKey);
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, selectedDateKey, dataVersion]);
+
+  const adjustedSummaries = useMemo<DailyCalorieSummary[]>(() => {
+    const pendingList = Object.values(pendingDeleteMap);
+    if (pendingList.length === 0) {
+      return dailySummaries;
+    }
+
+    const deltas = new Map<string, { cal: number; count: number }>();
+    for (const meal of pendingList) {
+      const prev = deltas.get(meal.dateKey) ?? { cal: 0, count: 0 };
+      deltas.set(meal.dateKey, {
+        cal: prev.cal + meal.totalCalories,
+        count: prev.count + 1,
+      });
+    }
+
+    return dailySummaries.map((row) => {
+      const delta = deltas.get(row.dateKey);
+      if (!delta) {
+        return row;
+      }
+      return {
+        ...row,
+        totalCalories: Math.max(0, row.totalCalories - delta.cal),
+        mealCount: Math.max(0, row.mealCount - delta.count),
+      };
+    });
+  }, [dailySummaries, pendingDeleteMap]);
+
+  const summariesByDate = useMemo(() => {
+    const map = new Map<string, DailyCalorieSummary>();
+    for (const row of adjustedSummaries) {
+      map.set(row.dateKey, row);
+    }
+    return map;
+  }, [adjustedSummaries]);
+
+  const streak = useMemo(() => {
+    return calculateStreak({
+      dailySummaries: adjustedSummaries,
+      targetCalories: profile?.targetCalories ?? 2000,
+      todayDateKey: todayKey,
+    });
+  }, [adjustedSummaries, profile?.targetCalories, todayKey]);
+
+  useEffect(() => {
+    if (reducedMotion || streak.currentStreak <= 0) {
+      cancelAnimation(flamePulse);
+      flamePulse.value = 0;
+      return;
+    }
+    flamePulse.value = withRepeat(
+      withTiming(1, { duration: 1050, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true
+    );
+    return () => {
+      cancelAnimation(flamePulse);
+    };
+  }, [reducedMotion, streak.currentStreak, flamePulse]);
+
+  const totals = useMemo(() => {
+    let calories = 0;
+    let protein = 0;
+    let carbs = 0;
+    let fat = 0;
+    for (const meal of meals) {
+      calories += meal.totalCalories;
+      protein += meal.totalProteinG;
+      carbs += meal.totalCarbsG;
+      fat += meal.totalFatG;
+    }
+    return { calories, protein, carbs, fat };
+  }, [meals]);
+
+  const sortedMeals = useMemo(() => {
+    return [...meals].sort((a, b) => a.eatenAt.localeCompare(b.eatenAt));
+  }, [meals]);
+
+  const dateEyebrowLabel = useMemo(() => {
+    return formatHeaderEyebrowDate(selectedDateKey, profile?.locale ?? 'zh-TW');
+  }, [selectedDateKey, profile?.locale]);
+
+  const dateDisplayLabel = useMemo(() => {
+    if (selectedDateKey === todayKey) {
+      return `${t('common.today')} · ${selectedDateKey}`;
+    }
+    if (selectedDateKey === yesterdayKey) {
+      return `${t('common.yesterday')} · ${selectedDateKey}`;
+    }
+    return selectedDateKey;
+  }, [selectedDateKey, todayKey, yesterdayKey, t]);
+
+  const handleToggleFavorite = useCallback(
+    async (meal: Meal) => {
+      if (!db) {
+        return;
+      }
+      const nextFav = !meal.isFavorite;
+      setMeals((prev) =>
+        prev.map((m) => (m.id === meal.id ? { ...m, isFavorite: nextFav } : m))
+      );
+      await toggleFavorite(db, meal.id);
+      showToast({
+        message: nextFav
+          ? t('today.favoriteAdded')
+          : t('today.favoriteRemoved'),
+        tone: nextFav ? 'success' : 'default',
+        durationMs: 1800,
+      });
+      bumpDataVersion();
+    },
+    [db, bumpDataVersion, showToast, t]
+  );
+
+  const handleUndoDelete = useCallback(
+    (mealId: string) => {
+      const pending = pendingDeletesRef.current.get(mealId);
+      if (!pending) {
+        return;
+      }
+      clearTimeout(pending.timer);
+      pendingDeletesRef.current.delete(mealId);
+      setPendingDeleteMap((prev) => {
+        const next = { ...prev };
+        delete next[mealId];
+        return next;
+      });
+
+      if (pending.meal.dateKey === selectedDateKey) {
+        setMeals((prev) => {
+          if (prev.some((m) => m.id === mealId)) {
+            return prev;
+          }
+          return [...prev, pending.meal].sort((a, b) =>
+            a.eatenAt.localeCompare(b.eatenAt)
+          );
+        });
+      }
+
+      hapticSuccess();
+      showToast({
+        message: t('today.mealRestored'),
+        tone: 'success',
+        durationMs: 1800,
+      });
+    },
+    [selectedDateKey, showToast, t]
+  );
+
+  const handleDeleteMeal = useCallback(
+    (meal: Meal) => {
+      if (!db || pendingDeletesRef.current.has(meal.id)) {
+        return;
+      }
+
+      setMeals((prev) => prev.filter((m) => m.id !== meal.id));
+      setPendingDeleteMap((prev) => ({ ...prev, [meal.id]: meal }));
+      hapticWarning();
+
+      const timer = setTimeout(() => {
+        const entry = pendingDeletesRef.current.get(meal.id);
+        if (!entry) {
+          return;
+        }
+        pendingDeletesRef.current.delete(meal.id);
+        committingDeletesRef.current.add(meal.id);
+        void (async () => {
+          try {
+            await deleteMeal(db, meal.id);
+            await deleteThumbnail(meal.photoLocalUri);
+          } finally {
+            committingDeletesRef.current.delete(meal.id);
+            bumpDataVersion();
+          }
+        })();
+      }, UNDO_DELETE_DELAY_MS);
+
+      pendingDeletesRef.current.set(meal.id, { meal, timer });
+
+      showToast({
+        message: t('today.mealDeleted', { title: meal.title }),
+        tone: 'warning',
+        actionLabel: t('common.undo'),
+        durationMs: UNDO_DELETE_DELAY_MS,
+        onAction: () => handleUndoDelete(meal.id),
+      });
+    },
+    [db, bumpDataVersion, handleUndoDelete, showToast, t]
+  );
+
+  const handleSwipeDateShift = useCallback(
+    (deltaDays: number) => {
+      hapticSelection();
+      setSelectedDateKey(shiftDateKey(selectedDateKey, deltaDays));
+    },
+    [selectedDateKey, setSelectedDateKey]
+  );
+
+  const heroSwipeGesture = usePanGesture({
+    activeOffsetX: [-24, 24],
+    failOffsetY: [-16, 16],
+    onUpdate: (event) => {
+      'worklet';
+      if (!reducedMotion) {
+        heroShiftX.value = Math.max(
+          -28,
+          Math.min(28, event.translationX * 0.25)
+        );
+      }
+    },
+    onDeactivate: (event) => {
+      'worklet';
+      heroShiftX.value = withSpring(0, BENTO_SPRING_SNAPPY);
+      if (event.translationX < -52 || event.velocityX < -420) {
+        scheduleOnRN(handleSwipeDateShift, 1);
+      } else if (event.translationX > 52 || event.velocityX > 420) {
+        scheduleOnRN(handleSwipeDateShift, -1);
+      }
+    },
+  });
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
+
+  useAnimatedReaction(
+    () => scrollY.value > 210,
+    (isVisible, prevVisible) => {
+      if (isVisible !== prevVisible) {
+        scheduleOnRN(setStickyVisible, isVisible);
+      }
+    }
+  );
+
+  const stickyHeaderStyle = useAnimatedStyle(() => {
+    const opacity = interpolate(
+      scrollY.value,
+      [175, 225],
+      [0, 1],
+      Extrapolation.CLAMP
+    );
+    const translateY = interpolate(
+      scrollY.value,
+      [175, 225],
+      [-14, 0],
+      Extrapolation.CLAMP
+    );
+    return {
+      opacity,
+      transform: [{ translateY }],
+    };
+  });
+
+  const heroPanStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: heroShiftX.value }],
+  }));
+
+  const emptyIconStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: emptyFloatY.value }],
+  }));
+
+  const flameStyle = useAnimatedStyle(() => {
+    const scale = interpolate(flamePulse.value, [0, 1], [1, 1.12]);
+    const rotateDeg = interpolate(flamePulse.value, [0, 1], [-2, 3]);
+    return {
+      transform: [{ scale }, { rotate: `${rotateDeg}deg` }],
+    };
+  });
+
+  if (!profile) {
+    return null;
+  }
+
+  const targetCalories = Math.max(1, profile.targetCalories);
+  const isOver = totals.calories > targetCalories;
+  const stickyKcalValue = Math.round(
+    isOver
+      ? totals.calories - targetCalories
+      : Math.max(0, targetCalories - totals.calories)
+  );
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
+      <AmbientGlassBackdrop />
+
+      {/* Collapsible Sticky Glass Header on Scroll */}
+      <Animated.View
+        pointerEvents={stickyVisible ? 'auto' : 'none'}
+        style={[
+          styles.stickyContainer,
+          { top: insets.top + 6 },
+          stickyHeaderStyle,
+        ]}
+      >
+        <Pressable
+          onPress={() => {
+            hapticSelection();
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
+          }}
+        >
+          <GlassCard
+            strong
+            blurOnAndroid
+            radius={RADII.pill}
+            contentStyle={styles.stickyContent}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.stickyDateText,
+                tabularNums(),
+                { color: colors.textPrimary },
+              ]}
+            >
+              {dateDisplayLabel}
+            </Text>
+            <View
+              style={[
+                styles.stickyKcalPill,
+                {
+                  backgroundColor: isOver
+                    ? colors.statusOverSoft
+                    : colors.brandPrimarySoft,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.stickyKcalText,
+                  tabularNums(),
+                  { color: isOver ? colors.statusOver : colors.brandPrimary },
+                ]}
+              >
+                {isOver ? t('today.overBy') : t('today.remaining')}{' '}
+                {stickyKcalValue} {t('common.kcal')}
+              </Text>
+            </View>
+          </GlassCard>
+        </Pressable>
+      </Animated.View>
+
+      <SafeAreaView edges={['top']} style={styles.safeArea}>
+        <Animated.ScrollView
+          ref={scrollRef}
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.container}
+          showsVerticalScrollIndicator={false}
+        >
+          <BentoEntrance index={0}>
+            <View style={styles.headerRow}>
+              <View style={styles.headerTitleCol}>
+                <View style={styles.eyebrowRow}>
+                  <Text
+                    style={[
+                      TYPOGRAPHY.eyebrow,
+                      tabularNums(),
+                      { color: colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {dateEyebrowLabel}
+                  </Text>
+                  {selectedDateKey !== todayKey && (
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => {
+                        hapticSelection();
+                        setSelectedDateKey(todayKey);
+                      }}
+                      style={[
+                        styles.backTodayPill,
+                        { backgroundColor: colors.glassActivePill },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.backTodayText,
+                          { color: colors.brandPrimary },
+                        ]}
+                      >
+                        {t('today.backToToday')}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+                <Text
+                  style={[
+                    TYPOGRAPHY.pageTitle,
+                    styles.pageTitle,
+                    { color: colors.textPrimary },
+                  ]}
+                >
+                  {t('today.title')}
+                </Text>
+              </View>
+
+              <GlassCard
+                radius={RADII.pill}
+                contentStyle={styles.streakPillContent}
+              >
+                <Animated.View style={flameStyle}>
+                  <Flame size={16} color={colors.brandPrimary} />
+                </Animated.View>
+                <Text
+                  style={[
+                    styles.streakText,
+                    tabularNums(),
+                    { color: colors.textPrimary },
+                  ]}
+                >
+                  {t('today.streakBadge', { count: streak.currentStreak })}
+                </Text>
+              </GlassCard>
+            </View>
+          </BentoEntrance>
+
+          <BentoEntrance index={1}>
+            <WeekStrip
+              selectedDateKey={selectedDateKey}
+              todayKey={todayKey}
+              summariesByDate={summariesByDate}
+              targetCalories={targetCalories}
+              onSelectDateKey={setSelectedDateKey}
+              locale={profile.locale}
+            />
+          </BentoEntrance>
+
+          <BentoEntrance
+            index={2}
+            triggerKey={loadedDateKey ?? selectedDateKey}
+            subtleOnUpdate
+          >
+            <GestureDetector gesture={heroSwipeGesture}>
+              <Animated.View style={heroPanStyle}>
+                <GlassCard
+                  variant="hero"
+                  radius={RADII.xxl}
+                  contentStyle={styles.heroContent}
+                >
+                  <CalorieRing
+                    consumed={totals.calories}
+                    target={targetCalories}
+                    dateKey={loadedDateKey ?? selectedDateKey}
+                    layout="horizontal"
+                  />
+
+                  <View style={styles.macrosGrid}>
+                    <MacroProgressBar
+                      variant="tile"
+                      label={t('common.protein')}
+                      consumed={totals.protein}
+                      target={profile.targetProteinG}
+                      color={colors.macroProtein}
+                      delayMs={70}
+                      animateKey={loadedDateKey ?? selectedDateKey}
+                    />
+                    <MacroProgressBar
+                      variant="tile"
+                      label={t('common.carbs')}
+                      consumed={totals.carbs}
+                      target={profile.targetCarbsG}
+                      color={colors.macroCarbs}
+                      delayMs={150}
+                      animateKey={loadedDateKey ?? selectedDateKey}
+                    />
+                    <MacroProgressBar
+                      variant="tile"
+                      label={t('common.fat')}
+                      consumed={totals.fat}
+                      target={profile.targetFatG}
+                      color={colors.macroFat}
+                      delayMs={230}
+                      animateKey={loadedDateKey ?? selectedDateKey}
+                    />
+                  </View>
+                </GlassCard>
+              </Animated.View>
+            </GestureDetector>
+          </BentoEntrance>
+
+          {loading ? (
+            <View style={styles.loadingBox}>
+              <ActivityIndicator size="small" color={colors.brandPrimary} />
+            </View>
+          ) : meals.length === 0 ? (
+            <BentoEntrance
+              index={0}
+              triggerKey={loadedDateKey ?? selectedDateKey}
+              subtleOnUpdate
+            >
+              <GlassCard radius={RADII.xxl} contentStyle={styles.emptyContent}>
+                <Animated.View
+                  style={[
+                    styles.emptyIconCircle,
+                    { backgroundColor: colors.brandPrimarySoft },
+                    emptyIconStyle,
+                  ]}
+                >
+                  <Utensils size={26} color={colors.brandPrimary} />
+                </Animated.View>
+                <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                  {t('today.emptyTitle')}
+                </Text>
+                <Text
+                  style={[
+                    styles.emptySubtitle,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {t('today.emptySubtitle')}
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    hapticMedium();
+                    router.push('/capture' as never);
+                  }}
+                  style={({ pressed }) => [
+                    styles.emptyCtaWrap,
+                    { opacity: pressed ? 0.88 : 1 },
+                  ]}
+                >
+                  <LinearGradient
+                    colors={[colors.brandPrimary, colors.brandSecondary]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.emptyCta}
+                  >
+                    <Plus size={18} color={colors.textInverse} />
+                    <Text
+                      style={[
+                        styles.emptyCtaText,
+                        { color: colors.textInverse },
+                      ]}
+                    >
+                      {t('today.addFirstMeal')}
+                    </Text>
+                  </LinearGradient>
+                </Pressable>
+              </GlassCard>
+            </BentoEntrance>
+          ) : (
+            <View style={styles.mealsSection}>
+              <View style={styles.mealsHeaderRow}>
+                <Text
+                  style={[
+                    TYPOGRAPHY.sectionTitle,
+                    { color: colors.textPrimary },
+                  ]}
+                >
+                  {t('today.mealsHeading')}
+                </Text>
+                <Text
+                  style={[
+                    TYPOGRAPHY.caption,
+                    tabularNums(),
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {t('today.mealsCount', { count: sortedMeals.length })}
+                </Text>
+              </View>
+
+              <View style={styles.mealsList}>
+                {sortedMeals.map((meal, itemIndex) => (
+                  <BentoEntrance
+                    key={meal.id}
+                    index={3 + itemIndex}
+                    triggerKey={loadedDateKey ?? selectedDateKey}
+                  >
+                    <MealCard
+                      meal={meal}
+                      onPress={() =>
+                        router.push(`/meal/${meal.id}` as never)
+                      }
+                      onToggleFavorite={() =>
+                        void handleToggleFavorite(meal)
+                      }
+                      onDelete={() => handleDeleteMeal(meal)}
+                    />
+                  </BentoEntrance>
+                ))}
+              </View>
+            </View>
+          )}
+        </Animated.ScrollView>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  stickyContainer: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 30,
+  },
+  stickyContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    gap: SPACING.sm,
+  },
+  stickyDateText: {
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  stickyKcalPill: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+  },
+  stickyKcalText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  container: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    gap: 10,
+    paddingBottom: 126,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.md,
+    paddingHorizontal: 2,
+  },
+  headerTitleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  eyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  backTodayPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
+  },
+  backTodayText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  pageTitle: {
+    marginTop: 1,
+  },
+  streakPillContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+  },
+  streakText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  heroContent: {
+    padding: 14,
+    gap: 11,
+  },
+  macrosGrid: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  loadingBox: {
+    paddingVertical: SPACING.xxl,
+    alignItems: 'center',
+  },
+  emptyContent: {
+    padding: SPACING.xxl,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  emptyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.xs,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  emptyCtaWrap: {
+    marginTop: SPACING.md,
+    borderRadius: RADII.pill,
+    overflow: 'hidden',
+  },
+  emptyCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: SPACING.md,
+    borderRadius: RADII.pill,
+  },
+  emptyCtaText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  mealsSection: {
+    marginTop: 2,
+    gap: 9,
+  },
+  mealsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 3,
+  },
+  mealsList: {
+    gap: 9,
+  },
+});

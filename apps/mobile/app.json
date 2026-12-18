@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "Calos",
+    "slug": "calos",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "calos",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.calos.mobile"
+    },
+    "android": {
+      "package": "app.calos.mobile",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Calos to take photos of meals and nutrition labels for calorie estimation."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Calos to choose food photos from your library for calorie estimation."
+        }
+      ],
+      "expo-notifications"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "4eaa1db7-4a5e-4a09-abf5-04210a094e91"
+      }
+    },
+    "owner": "jasontin007"
+  }
+}

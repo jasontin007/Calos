@@ -1,0 +1,1632 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Heart,
+  ImageOff,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react-native';
+import {
+  computeMealTotals,
+  computeScaledItemValues,
+  type FoodAnalysisResponse,
+  type Meal,
+  type MealItemDraft,
+  type MealSourceType,
+  type MealType,
+} from '@calos/shared';
+import { AiScanningOverlay } from '../../components/AiScanningOverlay';
+import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
+import { BentoEntrance } from '../../components/BentoEntrance';
+import { FoodItemRow } from '../../components/FoodItemRow';
+import { GlassCard } from '../../components/GlassCard';
+import {
+  StatusBanner,
+  type StatusBannerKind,
+} from '../../components/StatusBanner';
+import {
+  deleteMeal,
+  getMealById,
+  toggleFavorite,
+  updateMeal,
+} from '../../db/repositories/mealsRepo';
+import {
+  ApiClientError,
+  analyzeRefine,
+  resolveRefineSourceKind,
+} from '../../services/api-client';
+import {
+  hapticLight,
+  hapticMedium,
+  hapticSelection,
+  hapticSuccess,
+  hapticWarning,
+} from '../../services/haptics';
+import {
+  checkThumbnailExists,
+  deleteThumbnail,
+  readThumbnailBase64,
+  resolveThumbnailUri,
+} from '../../services/image-service';
+import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
+import { useToastStore } from '../../store/useToastStore';
+import { useTheme } from '../../theme/ThemeProvider';
+import { RADII, SPACING, tabularNums } from '../../theme/tokens';
+
+const MEAL_TYPES: readonly MealType[] = [
+  'breakfast',
+  'lunch',
+  'dinner',
+  'snack',
+];
+
+function isValidCalendarDateKey(dateKey: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!match) {
+    return false;
+  }
+  const y = Number.parseInt(match[1], 10);
+  const m = Number.parseInt(match[2], 10);
+  const d = Number.parseInt(match[3], 10);
+  if (m < 1 || m > 12 || d < 1 || d > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function isValidTimeHHmm(timeHHmm: string): boolean {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(timeHHmm.trim());
+  if (!match) {
+    return false;
+  }
+  const h = Number.parseInt(match[1], 10);
+  const m = Number.parseInt(match[2], 10);
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const baseKey = isValidCalendarDateKey(dateKey) ? dateKey.trim() : getLocalDateKey();
+  const parts = baseKey.split('-').map((n) => Number.parseInt(n, 10));
+  const [y, m, d] = parts;
+  const date = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function extractTimeHHmm(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return '12:00';
+  }
+  return `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
+}
+
+function shiftTimeHHmm(hhmm: string, deltaMinutes: number): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  const baseHours = match ? Number.parseInt(match[1], 10) : 12;
+  const baseMinutes = match ? Number.parseInt(match[2], 10) : 0;
+  const total = (((baseHours * 60 + baseMinutes + deltaMinutes) % 1440) + 1440) % 1440;
+  const h = String(Math.floor(total / 60)).padStart(2, '0');
+  const m = String(total % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+function combineDateKeyAndTime(dateKey: string, timeHHmm: string): string {
+  const dateParts = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+  const timeMatch = /^(\d{1,2}):(\d{2})$/.exec(timeHHmm.trim());
+  const now = new Date();
+
+  const year = dateParts.length === 3 && Number.isFinite(dateParts[0]) ? dateParts[0] : now.getFullYear();
+  const month = dateParts.length === 3 && Number.isFinite(dateParts[1]) ? dateParts[1] - 1 : now.getMonth();
+  const day = dateParts.length === 3 && Number.isFinite(dateParts[2]) ? dateParts[2] : now.getDate();
+
+  let hours = now.getHours();
+  let minutes = now.getMinutes();
+  if (timeMatch) {
+    const h = Number.parseInt(timeMatch[1], 10);
+    const m = Number.parseInt(timeMatch[2], 10);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      hours = h;
+      minutes = m;
+    }
+  }
+
+  const combined = new Date(year, month, day, hours, minutes, 0, 0);
+  return Number.isNaN(combined.getTime()) ? now.toISOString() : combined.toISOString();
+}
+
+function mapSourceBadgeKey(sourceType: MealSourceType): string {
+  switch (sourceType) {
+    case 'photo_label':
+      return 'review.labelBadge';
+    case 'photo_food':
+      return 'review.photoFoodBadge';
+    case 'text_ai':
+      return 'review.textAiBadge';
+    case 'favorite_clone':
+      return 'review.cloneBadge';
+    case 'manual':
+      return 'review.manualBadge';
+  }
+}
+
+function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
+  switch (error.code) {
+    case 'OFFLINE':
+      return 'offline';
+    case 'TIMEOUT':
+      return 'timeout';
+    case 'QUOTA_EXCEEDED':
+      return 'quota_exceeded';
+    case 'RATE_LIMITED':
+      return 'rate_limited';
+    case 'PAYLOAD_TOO_LARGE':
+      return 'payload_too_large';
+    default:
+      return 'server_error';
+  }
+}
+
+export default function MealDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { colors } = useTheme();
+  const { t } = useTranslation();
+  const router = useRouter();
+
+  const db = useAppStore((s) => s.db);
+  const profile = useAppStore((s) => s.profile);
+  const deviceId = useAppStore((s) => s.deviceId);
+  const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
+  const showToast = useToastStore((s) => s.showToast);
+
+  const [meal, setMeal] = useState<Meal | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [title, setTitle] = useState('');
+  const [dateKey, setDateKey] = useState('');
+  const [timeText, setTimeText] = useState('12:00');
+  const [mealType, setMealType] = useState<MealType>('lunch');
+  const [userNote, setUserNote] = useState('');
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [items, setItems] = useState<MealItemDraft[]>([]);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const [refineInstruction, setRefineInstruction] = useState('');
+  const [isRefining, setIsRefining] = useState(false);
+  const [bannerError, setBannerError] = useState<{
+    kind: StatusBannerKind;
+    detail?: string | null;
+  } | null>(null);
+  const [refineNote, setRefineNote] = useState<string | null>(null);
+
+  const [thumbValid, setThumbValid] = useState(false);
+
+  const locale = profile?.locale ?? 'zh-TW';
+  const unitSystem = profile?.unitSystem ?? 'metric';
+
+  useEffect(() => {
+    if (!db || !id) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void getMealById(db, id)
+      .then((found) => {
+        if (cancelled) {
+          return;
+        }
+        setMeal(found);
+        if (found) {
+          setTitle(found.title);
+          setDateKey(found.dateKey);
+          setTimeText(extractTimeHHmm(found.eatenAt));
+          setMealType(found.mealType);
+          setUserNote(found.userNote ?? '');
+          setIsFavorite(found.isFavorite);
+          setItems(
+            found.items.map((it) => ({
+              id: it.id,
+              name: it.name,
+              portionLabel: it.portionLabel,
+              estimatedGrams: it.estimatedGrams,
+              quantityMultiplier: it.quantityMultiplier,
+              baseCalories: it.baseCalories,
+              baseProteinG: it.baseProteinG,
+              baseCarbsG: it.baseCarbsG,
+              baseFatG: it.baseFatG,
+              sortOrder: it.sortOrder,
+            }))
+          );
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMeal(null);
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, id]);
+
+  const resolvedThumbUri = useMemo(
+    () => resolveThumbnailUri(meal?.photoLocalUri),
+    [meal?.photoLocalUri]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!meal?.photoLocalUri || !resolvedThumbUri) {
+      setThumbValid(false);
+      return;
+    }
+    setThumbValid(true);
+    void checkThumbnailExists(meal.photoLocalUri).then((exists) => {
+      if (!cancelled) {
+        setThumbValid(exists);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meal?.photoLocalUri, resolvedThumbUri]);
+
+  const totals = useMemo(() => computeMealTotals(items), [items]);
+
+  const handleToggleFavorite = useCallback(async () => {
+    if (!db || !meal) {
+      return;
+    }
+    hapticMedium();
+    const next = !isFavorite;
+    setIsFavorite(next);
+    await toggleFavorite(db, meal.id, next);
+    showToast({
+      message: next ? t('today.favoriteAdded') : t('today.favoriteRemoved'),
+      tone: next ? 'success' : 'default',
+      durationMs: 1800,
+    });
+    bumpDataVersion();
+  }, [db, meal, isFavorite, bumpDataVersion, showToast, t]);
+
+  const handleUpdateItem = useCallback((index: number, updated: MealItemDraft) => {
+    setItems((prev) => prev.map((it, i) => (i === index ? updated : it)));
+    setValidationError(null);
+  }, []);
+
+  const handleDeleteItem = useCallback((index: number) => {
+    setItems((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleAddItem = useCallback(() => {
+    setValidationError(null);
+    setItems((prev) => [
+      ...prev,
+      {
+        name: locale === 'zh-TW' ? '自訂食物' : 'Custom Food',
+        portionLabel: locale === 'zh-TW' ? '1 份' : '1 serving',
+        estimatedGrams: 100,
+        quantityMultiplier: 1,
+        baseCalories: 100,
+        baseProteinG: 5,
+        baseCarbsG: 15,
+        baseFatG: 2,
+        sortOrder: prev.length,
+      },
+    ]);
+  }, [locale]);
+
+  const handleRefine = useCallback(async () => {
+    if (!meal || !deviceId || isRefining || saving) {
+      return;
+    }
+    const instruction = refineInstruction.trim();
+    if (!instruction) {
+      return;
+    }
+
+    setBannerError(null);
+    setRefineNote(null);
+    setIsRefining(true);
+
+    try {
+      const defaultPortion = locale === 'zh-TW' ? '1 份' : '1 serving';
+      const currentMealPayload: FoodAnalysisResponse = {
+        status: 'ok',
+        sourceKind: resolveRefineSourceKind(
+          meal.sourceType,
+          Boolean(meal.photoLocalUri)
+        ),
+        mealTitle:
+          title.trim() ||
+          meal.title ||
+          (locale === 'zh-TW' ? '我的餐點' : 'My Meal'),
+        suggestedMealType: mealType,
+        confidence: meal.aiConfidence ?? 'medium',
+        items: items.map((item) => {
+          const scaled = computeScaledItemValues(item);
+          return {
+            name: item.name.trim() || 'Food',
+            portionLabel: item.portionLabel.trim() || defaultPortion,
+            estimatedGrams: scaled.estimatedGrams ?? 100,
+            calories: scaled.calories,
+            proteinG: scaled.proteinG,
+            carbsG: scaled.carbsG,
+            fatG: scaled.fatG,
+          };
+        }),
+        totalCalories: totals.totalCalories,
+        totalProteinG: totals.totalProteinG,
+        totalCarbsG: totals.totalCarbsG,
+        totalFatG: totals.totalFatG,
+      };
+
+      const imageBase64 = meal.photoLocalUri
+        ? await readThumbnailBase64(meal.photoLocalUri)
+        : null;
+
+      const refined = await analyzeRefine(
+        { apiBaseUrl, deviceId },
+        {
+          currentMeal: currentMealPayload,
+          instruction,
+          imageBase64: imageBase64 ?? undefined,
+          mimeType: imageBase64 ? 'image/jpeg' : undefined,
+          locale,
+        }
+      );
+
+      if (refined.status === 'not_food' || refined.status === 'unclear') {
+        setBannerError({
+          kind: refined.status,
+          detail: refined.notes ?? null,
+        });
+        return;
+      }
+
+      if (refined.mealTitle.trim().length > 0) {
+        setTitle(refined.mealTitle.trim());
+      }
+      setItems(
+        refined.items.map((it, idx) => ({
+          name: it.name,
+          portionLabel: it.portionLabel,
+          estimatedGrams: it.estimatedGrams,
+          quantityMultiplier: 1,
+          baseCalories: it.calories,
+          baseProteinG: it.proteinG,
+          baseCarbsG: it.carbsG,
+          baseFatG: it.fatG,
+          sortOrder: idx,
+        }))
+      );
+      setRefineInstruction('');
+      setValidationError(null);
+      setRefineNote(refined.notes?.trim() ? refined.notes.trim() : null);
+      hapticSuccess();
+      showToast({
+        message: t('review.refinedToast'),
+        tone: 'success',
+        durationMs: 2000,
+      });
+    } catch (error) {
+      if (error instanceof ApiClientError) {
+        const detail = error.resetAt
+          ? t('settings.quotaResetAt', { resetAt: error.resetAt })
+          : null;
+        setBannerError({
+          kind: mapApiErrorToBannerKind(error),
+          detail,
+        });
+      } else {
+        setBannerError({ kind: 'server_error' });
+      }
+    } finally {
+      setIsRefining(false);
+    }
+  }, [
+    meal,
+    deviceId,
+    isRefining,
+    saving,
+    refineInstruction,
+    locale,
+    title,
+    mealType,
+    items,
+    totals,
+    apiBaseUrl,
+    showToast,
+    t,
+  ]);
+
+  const handleSaveChanges = useCallback(async () => {
+    if (!db || !meal || saving || isRefining) {
+      return;
+    }
+
+    if (items.length === 0) {
+      setValidationError(t('review.emptyItemsError'));
+      return;
+    }
+
+    const sanitizedItems = items.map((item, idx) => ({
+      ...item,
+      name: item.name.trim(),
+      portionLabel: item.portionLabel.trim(),
+      sortOrder: idx,
+    }));
+
+    if (sanitizedItems.some((item) => item.name.length === 0)) {
+      setValidationError(t('review.emptyItemNameError'));
+      return;
+    }
+
+    if (sanitizedItems.some((item) => item.portionLabel.length === 0)) {
+      setValidationError(t('review.emptyPortionError'));
+      return;
+    }
+
+    const trimmedDateKey = dateKey.trim();
+    const trimmedTime = timeText.trim();
+    if (!isValidCalendarDateKey(trimmedDateKey) || !isValidTimeHHmm(trimmedTime)) {
+      setValidationError(t('review.invalidDateTimeError'));
+      return;
+    }
+
+    const validDateKey = trimmedDateKey;
+    const eatenAt = combineDateKeyAndTime(validDateKey, trimmedTime);
+    const finalTitle = title.trim() || meal.title;
+
+    setSaving(true);
+    setValidationError(null);
+    try {
+      await updateMeal(db, {
+        id: meal.id,
+        dateKey: validDateKey,
+        eatenAt,
+        mealType,
+        title: finalTitle,
+        userNote: userNote.trim() || null,
+        isFavorite,
+        items: sanitizedItems,
+      });
+      bumpDataVersion();
+      hapticSuccess();
+      showToast({
+        message: t('review.savedToast'),
+        tone: 'success',
+        durationMs: 2000,
+      });
+      router.back();
+    } catch {
+      setValidationError(t('errors.generic'));
+    } finally {
+      setSaving(false);
+    }
+  }, [
+    db,
+    meal,
+    saving,
+    items,
+    dateKey,
+    timeText,
+    title,
+    mealType,
+    userNote,
+    isFavorite,
+    bumpDataVersion,
+    showToast,
+    router,
+    t,
+    isRefining,
+  ]);
+
+  const handleDeleteMeal = useCallback(() => {
+    if (!meal) {
+      return;
+    }
+    hapticWarning();
+    Alert.alert(
+      t('mealDetail.deleteConfirmTitle'),
+      t('mealDetail.deleteConfirmBody'),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: () => {
+            if (!db) {
+              return;
+            }
+            void (async () => {
+              await deleteMeal(db, meal.id);
+              await deleteThumbnail(meal.photoLocalUri);
+              bumpDataVersion();
+              router.back();
+            })();
+          },
+        },
+      ]
+    );
+  }, [db, meal, bumpDataVersion, router, t]);
+
+  if (loading) {
+    return (
+      <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
+        <AmbientGlassBackdrop />
+        <SafeAreaView edges={['top', 'bottom']} style={styles.centerContainer}>
+          <ActivityIndicator size="large" color={colors.brandPrimary} />
+        </SafeAreaView>
+      </View>
+    );
+  }
+
+  if (!meal) {
+    return (
+      <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
+        <AmbientGlassBackdrop />
+        <SafeAreaView edges={['top', 'bottom']} style={styles.centerContainer}>
+          <Text style={[styles.notFoundText, { color: colors.textSecondary }]}>
+            {t('mealDetail.notFound')}
+          </Text>
+          <Pressable
+            onPress={() => {
+              hapticSelection();
+              router.back();
+            }}
+            style={[styles.backPill, { backgroundColor: colors.brandPrimary }]}
+          >
+            <Text style={[styles.backPillText, { color: colors.textInverse }]}>
+              {t('common.back')}
+            </Text>
+          </Pressable>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
+      <AmbientGlassBackdrop />
+      <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.header}>
+            <Pressable
+              onPress={() => {
+                hapticSelection();
+                router.back();
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.back')}
+              style={({ pressed }) => ({
+                transform: [{ scale: pressed ? 0.92 : 1 }],
+              })}
+            >
+              <GlassCard
+                strong
+                blurOnAndroid
+                radius={RADII.pill}
+                contentStyle={styles.headerPillBtn}
+              >
+                <ArrowLeft size={20} color={colors.textPrimary} />
+              </GlassCard>
+            </Pressable>
+
+            <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
+              {t('mealDetail.title')}
+            </Text>
+
+            <View style={styles.headerRight}>
+              <Pressable
+                onPress={() => void handleToggleFavorite()}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  isFavorite
+                    ? t('today.favoriteRemoved')
+                    : t('today.favoriteAdded')
+                }
+                style={({ pressed }) => ({
+                  transform: [{ scale: pressed ? 0.92 : 1 }],
+                })}
+              >
+                <GlassCard
+                  strong
+                  blurOnAndroid
+                  radius={RADII.pill}
+                  contentStyle={styles.headerPillBtn}
+                >
+                  <Heart
+                    size={19}
+                    color={isFavorite ? colors.statusOver : colors.textSecondary}
+                    fill={isFavorite ? colors.statusOver : 'transparent'}
+                  />
+                </GlassCard>
+              </Pressable>
+              <Pressable
+                onPress={handleDeleteMeal}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t('mealDetail.deleteMeal')}
+                style={({ pressed }) => ({
+                  transform: [{ scale: pressed ? 0.92 : 1 }],
+                })}
+              >
+                <GlassCard
+                  strong
+                  blurOnAndroid
+                  radius={RADII.pill}
+                  contentStyle={styles.headerPillBtn}
+                >
+                  <Trash2 size={18} color={colors.statusOver} />
+                </GlassCard>
+              </Pressable>
+            </View>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {meal.photoLocalUri ? (
+              <BentoEntrance index={0}>
+                <View
+                  style={[
+                    styles.photoCard,
+                    {
+                      backgroundColor: colors.glassSurface,
+                      borderColor: colors.glassBorder,
+                    },
+                  ]}
+                >
+                  {thumbValid && resolvedThumbUri ? (
+                    <Image
+                      source={{ uri: resolvedThumbUri }}
+                      style={styles.photoImage}
+                      resizeMode="cover"
+                      onError={() => setThumbValid(false)}
+                    />
+                  ) : (
+                    <View style={styles.missingThumb}>
+                      <ImageOff size={24} color={colors.textSecondary} />
+                      <Text
+                        style={[
+                          styles.missingThumbText,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {t('mealDetail.missingPhoto')}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </BentoEntrance>
+            ) : null}
+
+            <BentoEntrance index={0}>
+              <View style={styles.metaRow}>
+                <GlassCard radius={RADII.pill} contentStyle={styles.badge}>
+                  <Text
+                    style={[styles.badgeText, { color: colors.textSecondary }]}
+                  >
+                    {t('mealDetail.sourceType')}:{' '}
+                    {t(mapSourceBadgeKey(meal.sourceType))}
+                  </Text>
+                </GlassCard>
+              </View>
+            </BentoEntrance>
+
+            <BentoEntrance index={1}>
+              <GlassCard
+                variant="hero"
+                radius={RADII.xxl}
+                contentStyle={styles.totalsCard}
+              >
+                <View style={styles.heroKcalRow}>
+                  <Text
+                    style={[
+                      styles.heroKcalVal,
+                      tabularNums(),
+                      { color: colors.brandPrimary },
+                    ]}
+                  >
+                    {Math.round(totals.totalCalories)}
+                  </Text>
+                  <Text
+                    style={[styles.heroKcalUnit, { color: colors.textSecondary }]}
+                  >
+                    {t('common.kcal')}
+                  </Text>
+                </View>
+
+                <View style={styles.macroTilesRow}>
+                  <View
+                    style={[
+                      styles.macroTile,
+                      {
+                        backgroundColor: colors.glassInner,
+                        borderColor: colors.glassBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.macroTileLbl,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t('common.protein')}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.macroTileVal,
+                        tabularNums(),
+                        { color: colors.macroProtein },
+                      ]}
+                    >
+                      {totals.totalProteinG}g
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.macroTile,
+                      {
+                        backgroundColor: colors.glassInner,
+                        borderColor: colors.glassBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.macroTileLbl,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t('common.carbs')}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.macroTileVal,
+                        tabularNums(),
+                        { color: colors.macroCarbs },
+                      ]}
+                    >
+                      {totals.totalCarbsG}g
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.macroTile,
+                      {
+                        backgroundColor: colors.glassInner,
+                        borderColor: colors.glassBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.macroTileLbl,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t('common.fat')}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.macroTileVal,
+                        tabularNums(),
+                        { color: colors.macroFat },
+                      ]}
+                    >
+                      {totals.totalFatG}g
+                    </Text>
+                  </View>
+                </View>
+              </GlassCard>
+            </BentoEntrance>
+
+            <BentoEntrance index={2}>
+              <GlassCard radius={RADII.xl} contentStyle={styles.card}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>
+                  {t('review.mealTitleLabel')}
+                </Text>
+                <TextInput
+                  value={title}
+                  onChangeText={setTitle}
+                  style={[
+                    styles.titleInput,
+                    {
+                      backgroundColor: colors.glassInner,
+                      color: colors.textPrimary,
+                      borderColor: colors.glassBorder,
+                    },
+                  ]}
+                />
+
+                <View style={styles.dateTimeGrid}>
+                  <View style={styles.dateTimeCol}>
+                    <Text
+                      style={[styles.label, { color: colors.textSecondary }]}
+                    >
+                      {t('review.dateLabel')}
+                    </Text>
+                    <View
+                      style={[
+                        styles.stepperBox,
+                        {
+                          backgroundColor: colors.glassInner,
+                          borderColor: colors.glassBorder,
+                        },
+                      ]}
+                    >
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => {
+                          hapticLight();
+                          setValidationError(null);
+                          setDateKey((d) => shiftDateKey(d, -1));
+                        }}
+                        style={styles.stepIconBtn}
+                      >
+                        <ChevronLeft size={16} color={colors.textSecondary} />
+                      </Pressable>
+                      <Calendar size={14} color={colors.brandPrimary} />
+                      <TextInput
+                        value={dateKey}
+                        onChangeText={(txt) => {
+                          setValidationError(null);
+                          setDateKey(txt);
+                        }}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor={colors.textSecondary}
+                        style={[
+                          styles.dateInput,
+                          tabularNums(),
+                          { color: colors.textPrimary },
+                        ]}
+                      />
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => {
+                          hapticLight();
+                          setValidationError(null);
+                          setDateKey((d) => shiftDateKey(d, 1));
+                        }}
+                        style={styles.stepIconBtn}
+                      >
+                        <ChevronRight size={16} color={colors.textSecondary} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <View style={styles.dateTimeCol}>
+                    <Text
+                      style={[styles.label, { color: colors.textSecondary }]}
+                    >
+                      {t('review.timeLabel')}
+                    </Text>
+                    <View
+                      style={[
+                        styles.stepperBox,
+                        {
+                          backgroundColor: colors.glassInner,
+                          borderColor: colors.glassBorder,
+                        },
+                      ]}
+                    >
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => {
+                          hapticLight();
+                          setValidationError(null);
+                          setTimeText((v) => shiftTimeHHmm(v, -30));
+                        }}
+                        style={styles.stepIconBtn}
+                      >
+                        <ChevronLeft size={16} color={colors.textSecondary} />
+                      </Pressable>
+                      <Clock size={14} color={colors.brandPrimary} />
+                      <TextInput
+                        value={timeText}
+                        onChangeText={(txt) => {
+                          setValidationError(null);
+                          setTimeText(txt);
+                        }}
+                        placeholder="HH:mm"
+                        placeholderTextColor={colors.textSecondary}
+                        style={[
+                          styles.timeInput,
+                          tabularNums(),
+                          { color: colors.textPrimary },
+                        ]}
+                      />
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => {
+                          hapticLight();
+                          setValidationError(null);
+                          setTimeText((v) => shiftTimeHHmm(v, 30));
+                        }}
+                        style={styles.stepIconBtn}
+                      >
+                        <ChevronRight size={16} color={colors.textSecondary} />
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+
+                <Text style={[styles.label, { color: colors.textSecondary }]}>
+                  {t('review.mealTypeLabel')}
+                </Text>
+                <View style={styles.mealTypesRow}>
+                  {MEAL_TYPES.map((mt) => {
+                    const active = mealType === mt;
+                    return (
+                      <Pressable
+                        key={mt}
+                        onPress={() => {
+                          hapticSelection();
+                          setMealType(mt);
+                        }}
+                        style={({ pressed }) => [
+                          styles.mealTypeChip,
+                          {
+                            backgroundColor: active
+                              ? colors.brandPrimary
+                              : colors.glassInner,
+                            borderColor: active
+                              ? colors.brandPrimary
+                              : colors.glassBorder,
+                            transform: [{ scale: pressed ? 0.95 : 1 }],
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.mealTypeText,
+                            {
+                              color: active
+                                ? colors.textInverse
+                                : colors.textSecondary,
+                            },
+                          ]}
+                        >
+                          {t(`today.${mt}`)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.label, { color: colors.textSecondary }]}>
+                  {t('trends.notePlaceholder')}
+                </Text>
+                <TextInput
+                  value={userNote}
+                  onChangeText={setUserNote}
+                  placeholder={t('common.optional')}
+                  placeholderTextColor={colors.textSecondary}
+                  style={[
+                    styles.noteInput,
+                    {
+                      backgroundColor: colors.glassInner,
+                      color: colors.textPrimary,
+                      borderColor: colors.glassBorder,
+                    },
+                  ]}
+                />
+              </GlassCard>
+            </BentoEntrance>
+
+            <View style={styles.itemsHeader}>
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                {t('review.itemsTitle')}
+              </Text>
+              <Pressable
+                onPress={() => {
+                  hapticSelection();
+                  handleAddItem();
+                }}
+                style={({ pressed }) => [
+                  styles.addItemBtn,
+                  {
+                    backgroundColor: colors.brandPrimarySoft,
+                    borderColor: colors.brandPrimary,
+                    transform: [{ scale: pressed ? 0.95 : 1 }],
+                  },
+                ]}
+              >
+                <Plus size={14} color={colors.brandPrimary} />
+                <Text
+                  style={[styles.addItemText, { color: colors.brandPrimary }]}
+                >
+                  {t('review.addItem')}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.itemsHintRow}>
+              <Pencil size={12} color={colors.textSecondary} />
+              <Text
+                style={[styles.itemsHintText, { color: colors.textSecondary }]}
+              >
+                {t('review.itemsEditableHint')}
+              </Text>
+            </View>
+
+            {isRefining && (
+              <AiScanningOverlay
+                mode="text"
+                compact
+                stageLabel={t('review.refining')}
+              />
+            )}
+
+            <View style={styles.itemsList}>
+              {items.map((item, index) => (
+                <BentoEntrance
+                  key={`${index}-${item.id ?? 'item'}`}
+                  index={3 + index}
+                >
+                  <FoodItemRow
+                    item={item}
+                    unitSystem={unitSystem}
+                    onChange={(updated) => handleUpdateItem(index, updated)}
+                    onDelete={() => handleDeleteItem(index)}
+                    canDelete={items.length > 1}
+                  />
+                </BentoEntrance>
+              ))}
+            </View>
+
+            <BentoEntrance index={3 + items.length}>
+              <GlassCard radius={RADII.xl} contentStyle={styles.card}>
+                <View style={styles.refineHeader}>
+                  <Sparkles size={15} color={colors.brandPrimary} />
+                  <Text
+                    style={[styles.sectionTitle, { color: colors.textPrimary }]}
+                  >
+                    {t('review.refineSectionTitle')}
+                  </Text>
+                </View>
+
+                {bannerError && (
+                  <StatusBanner
+                    kind={bannerError.kind}
+                    detail={bannerError.detail}
+                    onRetry={() => void handleRefine()}
+                    onDismiss={() => setBannerError(null)}
+                  />
+                )}
+
+                {refineNote && (
+                  <View
+                    style={[
+                      styles.refineNoteBox,
+                      {
+                        backgroundColor: colors.brandPrimarySoft,
+                        borderColor: colors.brandPrimary,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.refineNoteText,
+                        { color: colors.brandPrimary },
+                      ]}
+                    >
+                      {refineNote}
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.refineRow}>
+                  <TextInput
+                    value={refineInstruction}
+                    onChangeText={setRefineInstruction}
+                    placeholder={t('review.refinePlaceholder')}
+                    placeholderTextColor={colors.textSecondary}
+                    editable={!isRefining && !saving}
+                    style={[
+                      styles.refineInput,
+                      {
+                        backgroundColor: colors.glassInner,
+                        color: colors.textPrimary,
+                        borderColor: colors.glassBorder,
+                      },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      hapticMedium();
+                      void handleRefine();
+                    }}
+                    disabled={
+                      isRefining ||
+                      saving ||
+                      refineInstruction.trim().length === 0
+                    }
+                    style={({ pressed }) => [
+                      styles.refineBtn,
+                      {
+                        backgroundColor:
+                          refineInstruction.trim().length > 0 &&
+                          !isRefining &&
+                          !saving
+                            ? colors.brandPrimarySoft
+                            : colors.glassInner,
+                        borderColor:
+                          refineInstruction.trim().length > 0 &&
+                          !isRefining &&
+                          !saving
+                            ? colors.brandPrimary
+                            : colors.glassBorder,
+                        opacity: pressed ? 0.85 : 1,
+                        transform: [{ scale: pressed ? 0.95 : 1 }],
+                      },
+                    ]}
+                  >
+                    {isRefining ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={colors.brandPrimary}
+                      />
+                    ) : (
+                      <>
+                        <Sparkles size={15} color={colors.brandPrimary} />
+                        <Text
+                          style={[
+                            styles.refineBtnText,
+                            { color: colors.brandPrimary },
+                          ]}
+                        >
+                          {t('review.refineBtn')}
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+              </GlassCard>
+            </BentoEntrance>
+
+            <Pressable
+              onPress={handleDeleteMeal}
+              style={({ pressed }) => [
+                styles.deleteBottomBtn,
+                {
+                  backgroundColor: colors.statusOverSoft,
+                  borderColor: colors.statusOver,
+                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                },
+              ]}
+            >
+              <Trash2 size={16} color={colors.statusOver} />
+              <Text
+                style={[styles.deleteBottomText, { color: colors.statusOver }]}
+              >
+                {t('mealDetail.deleteMeal')}
+              </Text>
+            </Pressable>
+          </ScrollView>
+
+          <View
+            style={[
+              styles.footer,
+              {
+                backgroundColor: colors.glassSurfaceStrong,
+                borderTopColor: colors.glassBorder,
+              },
+            ]}
+          >
+            {validationError && (
+              <Text style={[styles.errorText, { color: colors.statusOver }]}>
+                {validationError}
+              </Text>
+            )}
+
+            <Pressable
+              onPress={() => {
+                hapticMedium();
+                void handleSaveChanges();
+              }}
+              disabled={saving || isRefining}
+              style={({ pressed }) => [
+                styles.saveBtnWrap,
+                {
+                  opacity: pressed || saving || isRefining ? 0.85 : 1,
+                  transform: [
+                    { scale: pressed && !saving && !isRefining ? 0.97 : 1 },
+                  ],
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={[colors.brandPrimary, colors.brandSecondary]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.saveBtn}
+              >
+                {saving ? (
+                  <ActivityIndicator size="small" color={colors.textInverse} />
+                ) : (
+                  <Check size={18} color={colors.textInverse} />
+                )}
+                <Text style={[styles.saveBtnText, { color: colors.textInverse }]}>
+                  {saving ? t('review.saving') : t('mealDetail.saveChanges')}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: SPACING.xxl,
+    gap: SPACING.md,
+  },
+  notFoundText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  backPill: {
+    paddingHorizontal: SPACING.xl,
+    paddingVertical: SPACING.md,
+    borderRadius: RADII.pill,
+  },
+  backPillText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.sm,
+  },
+  headerPillBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  scrollContent: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+    paddingBottom: SPACING.xxxl,
+  },
+  photoCard: {
+    height: 184,
+    borderRadius: RADII.xxl,
+    overflow: 'hidden',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoImage: {
+    width: '100%',
+    height: '100%',
+  },
+  missingThumb: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+  },
+  missingThumbText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+  },
+  badge: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 5,
+  },
+  badgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  totalsCard: {
+    padding: SPACING.lg,
+    gap: SPACING.md,
+  },
+  heroKcalRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+  },
+  heroKcalVal: {
+    fontSize: 34,
+    fontWeight: '900',
+    lineHeight: 40,
+  },
+  heroKcalUnit: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  macroTilesRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  macroTile: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: SPACING.sm + 2,
+    paddingHorizontal: SPACING.xs,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    gap: 2,
+  },
+  macroTileLbl: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  macroTileVal: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  card: {
+    padding: SPACING.md + 2,
+    gap: SPACING.sm,
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  titleInput: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  noteInput: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    fontSize: 14,
+  },
+  dateTimeGrid: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  dateTimeCol: {
+    flex: 1,
+    gap: 4,
+  },
+  stepperBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    gap: 4,
+  },
+  stepIconBtn: {
+    padding: 2,
+  },
+  dateInput: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+    paddingVertical: 2,
+  },
+  timeInput: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
+    paddingVertical: 2,
+  },
+  mealTypesRow: {
+    flexDirection: 'row',
+    gap: SPACING.xs,
+  },
+  mealTypeChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: SPACING.sm,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  mealTypeText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  itemsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: SPACING.xs,
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  addItemBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  addItemText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  itemsHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -4,
+  },
+  itemsHintText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  errorText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  itemsList: {
+    gap: SPACING.sm,
+  },
+  refineHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+  },
+  refineNoteBox: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: SPACING.xs + 3,
+  },
+  refineNoteText: {
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  refineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  refineInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    fontSize: 13,
+  },
+  refineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  refineBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  deleteBottomBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    borderWidth: 1,
+    borderRadius: RADII.pill,
+    paddingVertical: SPACING.md,
+    marginTop: SPACING.sm,
+  },
+  deleteBottomText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  footer: {
+    padding: SPACING.md,
+    borderTopWidth: 1,
+    gap: SPACING.sm,
+  },
+  saveBtnWrap: {
+    borderRadius: RADII.pill,
+    overflow: 'hidden',
+  },
+  saveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    paddingVertical: SPACING.md + 3,
+    borderRadius: RADII.pill,
+  },
+  saveBtnText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+});

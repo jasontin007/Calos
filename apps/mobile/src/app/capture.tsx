@@ -1,0 +1,1505 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import {
+  launchImageLibraryAsync,
+  requestMediaLibraryPermissionsAsync,
+} from 'expo-image-picker';
+import { useTranslation } from 'react-i18next';
+import {
+  ArrowLeft,
+  Camera,
+  Image as ImageIcon,
+  PenLine,
+  RotateCcw,
+  Sparkles,
+  Zap,
+  ZapOff,
+} from 'lucide-react-native';
+import type { FoodAnalysisResponse, MealItemDraft } from '@calos/shared';
+import { AiScanningOverlay } from '../components/AiScanningOverlay';
+import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
+import { BentoEntrance } from '../components/BentoEntrance';
+import { GlassCard } from '../components/GlassCard';
+import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
+import {
+  ApiClientError,
+  analyzePhoto,
+  analyzeText,
+} from '../services/api-client';
+import {
+  hapticLight,
+  hapticMedium,
+  hapticSelection,
+} from '../services/haptics';
+import {
+  cleanupTempImage,
+  prepareAiUploadImage,
+} from '../services/image-service';
+import { useAppStore } from '../store/useAppStore';
+import {
+  buildEatenAtIso,
+  suggestMealTypeForDate,
+  useReviewDraftStore,
+} from '../store/useReviewDraftStore';
+import { useTheme } from '../theme/ThemeProvider';
+import { BENTO_SPRING_SNAPPY, RADII, SPACING } from '../theme/tokens';
+
+type CaptureMode = 'photo' | 'text';
+
+function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
+  switch (error.code) {
+    case 'OFFLINE':
+      return 'offline';
+    case 'TIMEOUT':
+      return 'timeout';
+    case 'QUOTA_EXCEEDED':
+      return 'quota_exceeded';
+    case 'RATE_LIMITED':
+      return 'rate_limited';
+    case 'PAYLOAD_TOO_LARGE':
+      return 'payload_too_large';
+    default:
+      return 'server_error';
+  }
+}
+
+function hasQuickChip(current: string, chip: string): boolean {
+  const needle = chip.trim().toLowerCase();
+  if (!needle) {
+    return false;
+  }
+  return current.toLowerCase().includes(needle);
+}
+
+function toggleQuickChip(current: string, chip: string): string {
+  const needle = chip.trim().toLowerCase();
+  if (!needle) {
+    return current;
+  }
+  const tokens = current
+    .split(/[,，]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const existingIdx = tokens.findIndex((part) => part.toLowerCase() === needle);
+  if (existingIdx >= 0) {
+    tokens.splice(existingIdx, 1);
+    return tokens.join(', ');
+  }
+  if (hasQuickChip(current, chip)) {
+    return current
+      .replace(new RegExp(chip.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '')
+      .replace(/[,，]\s*[,，]+/g, ', ')
+      .replace(/^\s*[,，]\s*|\s*[,，]\s*$/g, '')
+      .trim();
+  }
+  return tokens.length === 0 ? chip : `${tokens.join(', ')}, ${chip}`;
+}
+
+export default function CaptureScreen() {
+  const { colors } = useTheme();
+  const { t } = useTranslation();
+  const router = useRouter();
+  const reducedMotion = useReducedMotion();
+
+  const profile = useAppStore((s) => s.profile);
+  const deviceId = useAppStore((s) => s.deviceId);
+  const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const selectedDateKey = useAppStore((s) => s.selectedDateKey);
+  const setDraft = useReviewDraftStore((s) => s.setDraft);
+
+  const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView | null>(null);
+
+  const [mode, setMode] = useState<CaptureMode>('photo');
+  const [flash, setFlash] = useState<'off' | 'on'>('off');
+  const [capturedUri, setCapturedUri] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [textInput, setTextInput] = useState('');
+  const [isCameraReady, setIsCameraReady] = useState(false);
+  const [segmentPillWidth, setSegmentPillWidth] = useState(0);
+
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [bannerError, setBannerError] = useState<{
+    kind: StatusBannerKind;
+    detail?: string | null;
+  } | null>(null);
+
+  const segmentXSv = useSharedValue(0);
+  const shutterScaleSv = useSharedValue(1);
+  const shutterFlashSv = useSharedValue(0);
+
+  useEffect(() => {
+    if (segmentPillWidth <= 0) {
+      return;
+    }
+    const targetX = mode === 'photo' ? 0 : segmentPillWidth;
+    if (reducedMotion) {
+      segmentXSv.value = withTiming(targetX, { duration: 120 });
+    } else {
+      segmentXSv.value = withSpring(targetX, BENTO_SPRING_SNAPPY);
+    }
+  }, [mode, segmentPillWidth, reducedMotion, segmentXSv]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(segmentXSv);
+      cancelAnimation(shutterScaleSv);
+      cancelAnimation(shutterFlashSv);
+    };
+  }, [segmentXSv, shutterScaleSv, shutterFlashSv]);
+
+  const handleSegmentLayout = (event: LayoutChangeEvent) => {
+    const innerWidth = Math.max(0, Math.floor(event.nativeEvent.layout.width) - 8);
+    const nextPillWidth = Math.floor(innerWidth / 2);
+    if (nextPillWidth > 0 && nextPillWidth !== segmentPillWidth) {
+      setSegmentPillWidth(nextPillWidth);
+      segmentXSv.value = mode === 'photo' ? 0 : nextPillWidth;
+    }
+  };
+
+  const segmentIndicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: segmentXSv.value }],
+  }));
+
+  const shutterScaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: shutterScaleSv.value }],
+  }));
+
+  const shutterFlashStyle = useAnimatedStyle(() => ({
+    opacity: shutterFlashSv.value,
+  }));
+
+  const locale = profile?.locale ?? 'zh-TW';
+
+  const quickChips = [
+    t('capture.quickChips.skinless'),
+    t('capture.quickChips.lessSugar'),
+    t('capture.quickChips.halfPortion'),
+    t('capture.quickChips.noRice'),
+  ];
+
+  const handleClose = useCallback(() => {
+    hapticSelection();
+    router.back();
+  }, [router]);
+
+  const handleTakePhoto = useCallback(async () => {
+    if (!cameraRef.current || !isCameraReady || isAnalyzing) {
+      return;
+    }
+    hapticMedium();
+    setBannerError(null);
+    if (!reducedMotion) {
+      shutterFlashSv.value = 0.75;
+      shutterFlashSv.value = withTiming(0, {
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+      });
+    }
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.85,
+      });
+      if (photo?.uri) {
+        setCapturedUri(photo.uri);
+      }
+    } catch {
+      setBannerError({ kind: 'server_error' });
+    }
+  }, [isCameraReady, isAnalyzing, reducedMotion, shutterFlashSv]);
+
+  const handlePickFromAlbum = useCallback(async () => {
+    if (isAnalyzing) {
+      return;
+    }
+    hapticLight();
+    setBannerError(null);
+    try {
+      const perm = await requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        return;
+      }
+      const result = await launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets && result.assets[0]?.uri) {
+        setCapturedUri(result.assets[0].uri);
+      }
+    } catch {
+      setBannerError({ kind: 'server_error' });
+    }
+  }, [isAnalyzing]);
+
+  const handleManualFallback = useCallback(() => {
+    hapticSelection();
+    const now = new Date();
+    const eatenAt = buildEatenAtIso(selectedDateKey, now);
+    setDraft({
+      mealTitle: '',
+      mealType: suggestMealTypeForDate(now),
+      dateKey: selectedDateKey,
+      eatenAt,
+      sourceType: 'manual',
+      aiConfidence: null,
+      userNote: note.trim() || null,
+      tempPhotoUri: null,
+      aiImageBase64: null,
+      aiImageMimeType: null,
+      items: [
+        {
+          name: locale === 'zh-TW' ? '自訂餐點' : 'Custom Meal',
+          portionLabel: locale === 'zh-TW' ? '1 份' : '1 serving',
+          estimatedGrams: 200,
+          quantityMultiplier: 1,
+          baseCalories: 0,
+          baseProteinG: 0,
+          baseCarbsG: 0,
+          baseFatG: 0,
+          sortOrder: 0,
+        },
+      ],
+    });
+    router.push('/review' as never);
+  }, [selectedDateKey, setDraft, note, locale, router]);
+
+  const navigateToReviewWithAnalysis = useCallback(
+    (
+      response: FoodAnalysisResponse,
+      options: {
+        tempPhotoUri: string | null;
+        aiImageBase64: string | null;
+        aiImageMimeType: 'image/jpeg' | null;
+        userNote: string | null;
+      }
+    ) => {
+      const items: MealItemDraft[] = response.items.map((item, idx) => ({
+        name: item.name,
+        portionLabel: item.portionLabel,
+        estimatedGrams: item.estimatedGrams,
+        quantityMultiplier: 1,
+        baseCalories: item.calories,
+        baseProteinG: item.proteinG,
+        baseCarbsG: item.carbsG,
+        baseFatG: item.fatG,
+        sortOrder: idx,
+      }));
+
+      const eatenAt = buildEatenAtIso(selectedDateKey, new Date());
+
+      setDraft({
+        mealTitle: response.mealTitle,
+        mealType: response.suggestedMealType,
+        dateKey: selectedDateKey,
+        eatenAt,
+        sourceType: response.sourceKind,
+        aiConfidence: response.confidence,
+        userNote: options.userNote,
+        tempPhotoUri: options.tempPhotoUri,
+        aiImageBase64: options.aiImageBase64,
+        aiImageMimeType: options.aiImageMimeType,
+        items,
+      });
+
+      router.push('/review' as never);
+    },
+    [selectedDateKey, setDraft, router]
+  );
+
+  const handleAnalyze = useCallback(async () => {
+    if (!deviceId || isAnalyzing) {
+      return;
+    }
+
+    setBannerError(null);
+
+    if (mode === 'photo') {
+      if (!capturedUri) {
+        return;
+      }
+      setIsAnalyzing(true);
+      let preparedTempUri: string | null = null;
+      try {
+        const prepared = await prepareAiUploadImage(capturedUri);
+        preparedTempUri = prepared.tempUri;
+
+        const trimmedNote = note.trim();
+        const response = await analyzePhoto(
+          { apiBaseUrl, deviceId },
+          {
+            imageBase64: prepared.base64,
+            mimeType: prepared.mimeType,
+            note: trimmedNote.length > 0 ? trimmedNote : undefined,
+            locale,
+          }
+        );
+
+        if (response.status === 'not_food') {
+          await cleanupTempImage(preparedTempUri);
+          setBannerError({ kind: 'not_food', detail: response.notes ?? null });
+          return;
+        }
+        if (response.status === 'unclear') {
+          await cleanupTempImage(preparedTempUri);
+          setBannerError({ kind: 'unclear', detail: response.notes ?? null });
+          return;
+        }
+
+        navigateToReviewWithAnalysis(response, {
+          tempPhotoUri: prepared.tempUri,
+          aiImageBase64: prepared.base64,
+          aiImageMimeType: prepared.mimeType,
+          userNote: trimmedNote.length > 0 ? trimmedNote : null,
+        });
+      } catch (error) {
+        if (preparedTempUri) {
+          await cleanupTempImage(preparedTempUri);
+        }
+        if (error instanceof ApiClientError) {
+          const detail = error.resetAt
+            ? t('settings.quotaResetAt', { resetAt: error.resetAt })
+            : null;
+          setBannerError({
+            kind: mapApiErrorToBannerKind(error),
+            detail,
+          });
+        } else {
+          setBannerError({ kind: 'server_error' });
+        }
+      } finally {
+        setIsAnalyzing(false);
+      }
+      return;
+    }
+
+    // Text AI mode
+    const trimmedText = textInput.trim();
+    if (!trimmedText) {
+      return;
+    }
+
+    setIsAnalyzing(true);
+    try {
+      const response = await analyzeText(
+        { apiBaseUrl, deviceId },
+        {
+          text: trimmedText,
+          locale,
+        }
+      );
+
+      if (response.status === 'not_food') {
+        setBannerError({ kind: 'not_food', detail: response.notes ?? null });
+        return;
+      }
+      if (response.status === 'unclear') {
+        setBannerError({ kind: 'unclear', detail: response.notes ?? null });
+        return;
+      }
+
+      navigateToReviewWithAnalysis(response, {
+        tempPhotoUri: null,
+        aiImageBase64: null,
+        aiImageMimeType: null,
+        userNote: trimmedText,
+      });
+    } catch (error) {
+      if (error instanceof ApiClientError) {
+        const detail = error.resetAt
+          ? t('settings.quotaResetAt', { resetAt: error.resetAt })
+          : null;
+        setBannerError({
+          kind: mapApiErrorToBannerKind(error),
+          detail,
+        });
+      } else {
+        setBannerError({ kind: 'server_error' });
+      }
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }, [
+    deviceId,
+    isAnalyzing,
+    mode,
+    capturedUri,
+    note,
+    apiBaseUrl,
+    locale,
+    textInput,
+    t,
+    navigateToReviewWithAnalysis,
+  ]);
+
+  const canAnalyze =
+    !isAnalyzing &&
+    (mode === 'photo' ? Boolean(capturedUri) : textInput.trim().length > 0);
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
+      <AmbientGlassBackdrop />
+      <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.header}>
+            <Pressable
+              onPress={handleClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.back')}
+              style={({ pressed }) => ({
+                transform: [{ scale: pressed ? 0.92 : 1 }],
+              })}
+            >
+              <GlassCard
+                strong
+                blurOnAndroid
+                radius={RADII.pill}
+                contentStyle={styles.headerIconPill}
+              >
+                <ArrowLeft size={20} color={colors.textPrimary} />
+              </GlassCard>
+            </Pressable>
+
+            <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
+              {t('capture.title')}
+            </Text>
+
+            <Pressable
+              onPress={handleManualFallback}
+              hitSlop={8}
+              style={({ pressed }) => ({
+                transform: [{ scale: pressed ? 0.95 : 1 }],
+              })}
+            >
+              <GlassCard radius={RADII.pill} contentStyle={styles.manualBtn}>
+                <PenLine size={13} color={colors.textPrimary} />
+                <Text
+                  style={[styles.manualBtnText, { color: colors.textPrimary }]}
+                >
+                  {t('review.manualBadge')}
+                </Text>
+              </GlassCard>
+            </Pressable>
+          </View>
+
+          {!isAnalyzing && (
+            <View style={styles.segmentWrapper}>
+              <GlassCard
+                radius={RADII.pill}
+                contentStyle={styles.segmentContainer}
+              >
+                <View
+                  onLayout={handleSegmentLayout}
+                  style={styles.segmentTrack}
+                >
+                  {segmentPillWidth > 0 && (
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.segmentActivePill,
+                        { width: segmentPillWidth },
+                        segmentIndicatorStyle,
+                      ]}
+                    >
+                      <LinearGradient
+                        colors={[colors.brandPrimary, colors.brandSecondary]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                      />
+                    </Animated.View>
+                  )}
+
+                  <Pressable
+                    onPress={() => {
+                      if (mode !== 'photo') {
+                        hapticSelection();
+                        setMode('photo');
+                        setBannerError(null);
+                      }
+                    }}
+                    style={styles.segmentBtn}
+                  >
+                    <Camera
+                      size={16}
+                      color={
+                        mode === 'photo'
+                          ? colors.textInverse
+                          : colors.textSecondary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        {
+                          color:
+                            mode === 'photo'
+                              ? colors.textInverse
+                              : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {t('capture.modePhoto')}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      if (mode !== 'text') {
+                        hapticSelection();
+                        setMode('text');
+                        setBannerError(null);
+                      }
+                    }}
+                    style={styles.segmentBtn}
+                  >
+                    <Sparkles
+                      size={16}
+                      color={
+                        mode === 'text'
+                          ? colors.textInverse
+                          : colors.textSecondary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        {
+                          color:
+                            mode === 'text'
+                              ? colors.textInverse
+                              : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {t('capture.modeText')}
+                    </Text>
+                  </Pressable>
+                </View>
+              </GlassCard>
+            </View>
+          )}
+
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {isAnalyzing ? (
+              <BentoEntrance index={0}>
+                <AiScanningOverlay
+                  mode={mode}
+                  photoUri={capturedUri}
+                  textPreview={textInput.trim()}
+                />
+              </BentoEntrance>
+            ) : (
+              <>
+                {bannerError && (
+                  <StatusBanner
+                    kind={bannerError.kind}
+                    detail={bannerError.detail}
+                    onRetry={canAnalyze ? () => void handleAnalyze() : undefined}
+                    onDismiss={() => setBannerError(null)}
+                  />
+                )}
+
+                {mode === 'photo' ? (
+                  <View style={styles.sectionGap}>
+                    {capturedUri ? (
+                      <BentoEntrance index={0}>
+                        <View
+                          style={[
+                            styles.previewBox,
+                            {
+                              backgroundColor: colors.glassSurface,
+                              borderColor: colors.glassBorder,
+                            },
+                          ]}
+                        >
+                          <Image
+                            source={{ uri: capturedUri }}
+                            style={styles.previewImage}
+                            resizeMode="cover"
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerTL,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerTR,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerBL,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerBR,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View style={styles.previewActionsOverlay}>
+                            <Pressable
+                              onPress={() => {
+                                hapticLight();
+                                setCapturedUri(null);
+                                setBannerError(null);
+                              }}
+                              style={({ pressed }) => ({
+                                transform: [{ scale: pressed ? 0.94 : 1 }],
+                              })}
+                            >
+                              <GlassCard
+                                strong
+                                blurOnAndroid
+                                radius={RADII.pill}
+                                contentStyle={styles.overlayPill}
+                              >
+                                <RotateCcw
+                                  size={15}
+                                  color={colors.textPrimary}
+                                />
+                                <Text
+                                  style={[
+                                    styles.overlayPillText,
+                                    { color: colors.textPrimary },
+                                  ]}
+                                >
+                                  {t('capture.takePhoto')}
+                                </Text>
+                              </GlassCard>
+                            </Pressable>
+
+                            <Pressable
+                              onPress={() => void handlePickFromAlbum()}
+                              style={({ pressed }) => ({
+                                transform: [{ scale: pressed ? 0.94 : 1 }],
+                              })}
+                            >
+                              <GlassCard
+                                strong
+                                blurOnAndroid
+                                radius={RADII.pill}
+                                contentStyle={styles.overlayPill}
+                              >
+                                <ImageIcon
+                                  size={15}
+                                  color={colors.textPrimary}
+                                />
+                                <Text
+                                  style={[
+                                    styles.overlayPillText,
+                                    { color: colors.textPrimary },
+                                  ]}
+                                >
+                                  {t('capture.chooseAlbum')}
+                                </Text>
+                              </GlassCard>
+                            </Pressable>
+                          </View>
+                        </View>
+                      </BentoEntrance>
+                    ) : permission?.granted ? (
+                      <BentoEntrance index={0}>
+                        <View
+                          style={[
+                            styles.cameraWrapper,
+                            { borderColor: colors.glassBorder },
+                          ]}
+                        >
+                          <CameraView
+                            ref={cameraRef}
+                            style={styles.camera}
+                            facing="back"
+                            flash={flash}
+                            onCameraReady={() => setIsCameraReady(true)}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerTL,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerTR,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerBL,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.cornerBracket,
+                              styles.cornerBR,
+                              { borderColor: colors.brandPrimary },
+                            ]}
+                          />
+                          <Animated.View
+                            pointerEvents="none"
+                            style={[
+                              StyleSheet.absoluteFill,
+                              styles.shutterFlashOverlay,
+                              shutterFlashStyle,
+                            ]}
+                          />
+
+                          <View style={styles.cameraTopControls}>
+                            <Pressable
+                              onPress={() => {
+                                hapticSelection();
+                                setFlash((prev) =>
+                                  prev === 'off' ? 'on' : 'off'
+                                );
+                              }}
+                              style={({ pressed }) => [
+                                styles.flashBtn,
+                                {
+                                  backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                                  borderColor: 'rgba(255, 255, 255, 0.24)',
+                                  transform: [{ scale: pressed ? 0.94 : 1 }],
+                                },
+                              ]}
+                            >
+                              {flash === 'on' ? (
+                                <Zap size={15} color="#FBBF24" />
+                              ) : (
+                                <ZapOff size={15} color="#FFFFFF" />
+                              )}
+                              <Text style={styles.flashText}>
+                                {flash === 'on'
+                                  ? t('capture.flashOn')
+                                  : t('capture.flashOff')}
+                              </Text>
+                            </Pressable>
+                          </View>
+
+                          <View style={styles.cameraBottomBar}>
+                            <Pressable
+                              onPress={() => void handlePickFromAlbum()}
+                              style={({ pressed }) => [
+                                styles.albumCircleBtn,
+                                {
+                                  backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                                  borderColor: 'rgba(255, 255, 255, 0.24)',
+                                  transform: [{ scale: pressed ? 0.92 : 1 }],
+                                },
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={t('capture.chooseAlbum')}
+                            >
+                              <ImageIcon size={20} color="#FFFFFF" />
+                            </Pressable>
+
+                            <Animated.View style={shutterScaleStyle}>
+                              <Pressable
+                                onPress={() => void handleTakePhoto()}
+                                onPressIn={() => {
+                                  if (!reducedMotion && isCameraReady) {
+                                    shutterScaleSv.value = withSpring(
+                                      0.88,
+                                      BENTO_SPRING_SNAPPY
+                                    );
+                                  }
+                                }}
+                                onPressOut={() => {
+                                  if (!reducedMotion) {
+                                    shutterScaleSv.value = withSpring(
+                                      1,
+                                      BENTO_SPRING_SNAPPY
+                                    );
+                                  }
+                                }}
+                                disabled={!isCameraReady}
+                                style={[
+                                  styles.shutterOuter,
+                                  { opacity: !isCameraReady ? 0.6 : 1 },
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('capture.takePhoto')}
+                              >
+                                <View style={styles.shutterInner} />
+                              </Pressable>
+                            </Animated.View>
+
+                            <View style={styles.cameraSpacer} />
+                          </View>
+                        </View>
+                      </BentoEntrance>
+                    ) : (
+                      <BentoEntrance index={0}>
+                        <GlassCard
+                          radius={RADII.xxl}
+                          contentStyle={styles.permissionCard}
+                        >
+                          <View
+                            style={[
+                              styles.permissionIconOrb,
+                              { backgroundColor: colors.brandPrimarySoft },
+                            ]}
+                          >
+                            <Camera size={28} color={colors.brandPrimary} />
+                          </View>
+                          <Text
+                            style={[
+                              styles.permissionTitle,
+                              { color: colors.textPrimary },
+                            ]}
+                          >
+                            {t('capture.permissionTitle')}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.permissionBody,
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {t('capture.permissionBody')}
+                          </Text>
+                          <View style={styles.permissionActions}>
+                            <Pressable
+                              onPress={() => {
+                                hapticSelection();
+                                void requestPermission();
+                              }}
+                              style={({ pressed }) => [
+                                styles.primaryBtnWrap,
+                                {
+                                  opacity: pressed ? 0.9 : 1,
+                                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                                },
+                              ]}
+                            >
+                              <LinearGradient
+                                colors={[
+                                  colors.brandPrimary,
+                                  colors.brandSecondary,
+                                ]}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={styles.primaryBtn}
+                              >
+                                <Text
+                                  style={[
+                                    styles.primaryBtnText,
+                                    { color: colors.textInverse },
+                                  ]}
+                                >
+                                  {t('capture.grantPermission')}
+                                </Text>
+                              </LinearGradient>
+                            </Pressable>
+
+                            <Pressable
+                              onPress={() => void handlePickFromAlbum()}
+                              style={({ pressed }) => [
+                                styles.secondaryBtn,
+                                {
+                                  backgroundColor: colors.glassInner,
+                                  borderColor: colors.glassBorder,
+                                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                                },
+                              ]}
+                            >
+                              <ImageIcon size={16} color={colors.textPrimary} />
+                              <Text
+                                style={[
+                                  styles.secondaryBtnText,
+                                  { color: colors.textPrimary },
+                                ]}
+                              >
+                                {t('capture.chooseAlbum')}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </GlassCard>
+                      </BentoEntrance>
+                    )}
+
+                    <BentoEntrance index={1}>
+                      <GlassCard radius={RADII.xl} contentStyle={styles.noteCard}>
+                        <TextInput
+                          value={note}
+                          onChangeText={setNote}
+                          placeholder={t('capture.notePlaceholder')}
+                          placeholderTextColor={colors.textSecondary}
+                          maxLength={500}
+                          style={[
+                            styles.noteInput,
+                            {
+                              backgroundColor: colors.glassInner,
+                              borderColor: colors.glassBorder,
+                              color: colors.textPrimary,
+                            },
+                          ]}
+                        />
+
+                        <View style={styles.chipsWrap}>
+                          {quickChips.map((chip) => {
+                            const active = hasQuickChip(note, chip);
+                            return (
+                              <Pressable
+                                key={chip}
+                                onPress={() => {
+                                  hapticSelection();
+                                  setNote((prev) => toggleQuickChip(prev, chip));
+                                }}
+                                style={({ pressed }) => [
+                                  styles.quickChip,
+                                  {
+                                    backgroundColor: active
+                                      ? colors.brandSecondary
+                                      : colors.glassInner,
+                                    borderColor: active
+                                      ? colors.brandSecondary
+                                      : colors.glassBorder,
+                                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.quickChipText,
+                                    {
+                                      color: active
+                                        ? colors.textInverse
+                                        : colors.textPrimary,
+                                    },
+                                  ]}
+                                >
+                                  {active ? `✓ ${chip}` : `+ ${chip}`}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </GlassCard>
+                    </BentoEntrance>
+                  </View>
+                ) : (
+                  <View style={styles.sectionGap}>
+                    <BentoEntrance index={0}>
+                      <GlassCard radius={RADII.xl} contentStyle={styles.noteCard}>
+                        <TextInput
+                          value={textInput}
+                          onChangeText={setTextInput}
+                          placeholder={t('capture.textPlaceholder')}
+                          placeholderTextColor={colors.textSecondary}
+                          multiline
+                          numberOfLines={5}
+                          maxLength={1000}
+                          textAlignVertical="top"
+                          style={[
+                            styles.textAreaInput,
+                            {
+                              backgroundColor: colors.glassInner,
+                              borderColor: colors.glassBorder,
+                              color: colors.textPrimary,
+                            },
+                          ]}
+                        />
+
+                        <View style={styles.chipsWrap}>
+                          {quickChips.map((chip) => {
+                            const active = hasQuickChip(textInput, chip);
+                            return (
+                              <Pressable
+                                key={chip}
+                                onPress={() => {
+                                  hapticSelection();
+                                  setTextInput((prev) =>
+                                    toggleQuickChip(prev, chip)
+                                  );
+                                }}
+                                style={({ pressed }) => [
+                                  styles.quickChip,
+                                  {
+                                    backgroundColor: active
+                                      ? colors.brandSecondary
+                                      : colors.glassInner,
+                                    borderColor: active
+                                      ? colors.brandSecondary
+                                      : colors.glassBorder,
+                                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.quickChipText,
+                                    {
+                                      color: active
+                                        ? colors.textInverse
+                                        : colors.textPrimary,
+                                    },
+                                  ]}
+                                >
+                                  {active ? `✓ ${chip}` : `+ ${chip}`}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </GlassCard>
+                    </BentoEntrance>
+                  </View>
+                )}
+              </>
+            )}
+          </ScrollView>
+
+          <View
+            style={[
+              styles.footer,
+              {
+                backgroundColor: colors.glassSurfaceStrong,
+                borderTopColor: colors.glassBorder,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => {
+                hapticMedium();
+                void handleAnalyze();
+              }}
+              disabled={!canAnalyze}
+              style={({ pressed }) => [
+                styles.analyzeCtaWrap,
+                {
+                  opacity: pressed && canAnalyze ? 0.9 : 1,
+                  transform: [{ scale: pressed && canAnalyze ? 0.97 : 1 }],
+                },
+              ]}
+            >
+              {canAnalyze ? (
+                <LinearGradient
+                  colors={[colors.brandPrimary, colors.brandSecondary]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.analyzeCta}
+                >
+                  <Sparkles size={18} color={colors.textInverse} />
+                  <Text
+                    style={[
+                      styles.analyzeCtaText,
+                      { color: colors.textInverse },
+                    ]}
+                  >
+                    {t('capture.analyzeBtn')}
+                  </Text>
+                </LinearGradient>
+              ) : (
+                <View
+                  style={[
+                    styles.analyzeCta,
+                    styles.analyzeCtaDisabled,
+                    {
+                      backgroundColor: colors.glassInner,
+                      borderColor: colors.glassBorder,
+                    },
+                  ]}
+                >
+                  <Sparkles size={18} color={colors.textSecondary} />
+                  <Text
+                    style={[
+                      styles.analyzeCtaText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {isAnalyzing
+                      ? t('capture.analyzing')
+                      : t('capture.analyzeBtn')}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.sm,
+  },
+  headerIconPill: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  manualBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 7,
+  },
+  manualBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  segmentWrapper: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.xs,
+  },
+  segmentContainer: {
+    padding: 0,
+  },
+  segmentTrack: {
+    flexDirection: 'row',
+    padding: 4,
+    position: 'relative',
+    alignItems: 'center',
+  },
+  segmentActivePill: {
+    position: 'absolute',
+    left: 4,
+    top: 4,
+    bottom: 4,
+    borderRadius: RADII.pill,
+    overflow: 'hidden',
+  },
+  segmentBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: SPACING.sm + 1,
+    zIndex: 1,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  scrollContent: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  sectionGap: {
+    gap: SPACING.md,
+  },
+  cameraWrapper: {
+    height: 340,
+    borderRadius: RADII.xxl,
+    overflow: 'hidden',
+    borderWidth: 1,
+    position: 'relative',
+  },
+  camera: {
+    flex: 1,
+  },
+  cornerBracket: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+  },
+  cornerTL: {
+    top: 14,
+    left: 14,
+    borderTopWidth: 2.5,
+    borderLeftWidth: 2.5,
+    borderTopLeftRadius: 6,
+  },
+  cornerTR: {
+    top: 14,
+    right: 14,
+    borderTopWidth: 2.5,
+    borderRightWidth: 2.5,
+    borderTopRightRadius: 6,
+  },
+  cornerBL: {
+    bottom: 14,
+    left: 14,
+    borderBottomWidth: 2.5,
+    borderLeftWidth: 2.5,
+    borderBottomLeftRadius: 6,
+  },
+  cornerBR: {
+    bottom: 14,
+    right: 14,
+    borderBottomWidth: 2.5,
+    borderRightWidth: 2.5,
+    borderBottomRightRadius: 6,
+  },
+  shutterFlashOverlay: {
+    backgroundColor: '#FFFFFF',
+  },
+  cameraTopControls: {
+    position: 'absolute',
+    top: SPACING.md,
+    right: SPACING.md,
+  },
+  flashBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  flashText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  cameraBottomBar: {
+    position: 'absolute',
+    bottom: SPACING.lg,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: SPACING.xl,
+  },
+  albumCircleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterOuter: {
+    width: 70,
+    height: 70,
+    borderRadius: RADII.pill,
+    borderWidth: 4,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  shutterInner: {
+    width: 54,
+    height: 54,
+    borderRadius: RADII.pill,
+    backgroundColor: '#FFFFFF',
+  },
+  cameraSpacer: {
+    width: 44,
+  },
+  previewBox: {
+    height: 300,
+    borderRadius: RADII.xxl,
+    overflow: 'hidden',
+    borderWidth: 1,
+    position: 'relative',
+  },
+  previewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  previewActionsOverlay: {
+    position: 'absolute',
+    bottom: SPACING.md,
+    left: SPACING.md,
+    right: SPACING.md,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  overlayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  overlayPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  permissionCard: {
+    padding: SPACING.xl,
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  permissionIconOrb: {
+    width: 56,
+    height: 56,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permissionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  permissionBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  permissionActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+  primaryBtnWrap: {
+    borderRadius: RADII.pill,
+    overflow: 'hidden',
+  },
+  primaryBtn: {
+    paddingHorizontal: SPACING.lg + 4,
+    paddingVertical: SPACING.md,
+    borderRadius: RADII.pill,
+  },
+  primaryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  secondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  secondaryBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  noteCard: {
+    padding: SPACING.md,
+    gap: SPACING.sm,
+  },
+  noteInput: {
+    fontSize: 14,
+    minHeight: 42,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  textAreaInput: {
+    fontSize: 15,
+    minHeight: 132,
+    lineHeight: 22,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs + 2,
+  },
+  quickChip: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  quickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  footer: {
+    padding: SPACING.lg,
+    borderTopWidth: 1,
+  },
+  analyzeCtaWrap: {
+    borderRadius: RADII.pill,
+    overflow: 'hidden',
+  },
+  analyzeCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.md + 3,
+    borderRadius: RADII.pill,
+  },
+  analyzeCtaDisabled: {
+    borderWidth: 1,
+  },
+  analyzeCtaText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+});

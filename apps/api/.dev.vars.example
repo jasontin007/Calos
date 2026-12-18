@@ -1,0 +1,63 @@
+# ==============================================================================
+# Calos API Local Environment Variables (.dev.vars)
+# Copy to .dev.vars and configure one provider. Do NOT commit .dev.vars.
+# ==============================================================================
+
+# Provider Selection: auto | openai_compatible | gemini | mock
+# - auto: prefers OPENAI_API_KEY, then GEMINI_API_KEY, otherwise mock
+AI_PROVIDER=auto
+MOCK_AI=true
+MOCK_DELAY_MS=600
+DAILY_QUOTA=30
+IP_BURST_LIMIT=15
+PORT=8787
+
+# ------------------------------------------------------------------------------
+# 1) OpenAI-Compatible Vision Providers (OpenRouter, Qwen-VL, GLM-4V, OpenAI, Ollama)
+# ------------------------------------------------------------------------------
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4o-mini
+
+# --- Preset: OpenRouter (vision models, auto-sends X-Title: Calos) ---
+# AI_PROVIDER=openai_compatible
+# OPENAI_BASE_URL=https://openrouter.ai/api/v1
+# OPENAI_API_KEY=sk-or-v1-...
+# OPENAI_MODEL=qwen/qwen2.5-vl-72b-instruct
+
+# --- Preset: Alibaba DashScope International (Qwen-VL) ---
+# AI_PROVIDER=openai_compatible
+# OPENAI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+# OPENAI_API_KEY=sk-...
+# OPENAI_MODEL=qwen-vl-plus
+
+# --- Preset: Alibaba DashScope China (Qwen-VL) ---
+# AI_PROVIDER=openai_compatible
+# OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+# OPENAI_API_KEY=sk-...
+# OPENAI_MODEL=qwen-vl-plus
+
+# --- Preset: Zhipu BigModel (GLM-4V-Flash) ---
+# AI_PROVIDER=openai_compatible
+# OPENAI_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+# OPENAI_API_KEY=...
+# OPENAI_MODEL=glm-4v-flash
+
+# --- Preset: OpenAI Official ---
+# AI_PROVIDER=openai_compatible
+# OPENAI_BASE_URL=https://api.openai.com/v1
+# OPENAI_API_KEY=sk-...
+# OPENAI_MODEL=gpt-4o-mini
+
+# --- Preset: Local Ollama (no API key required on localhost / 127.0.0.1) ---
+# AI_PROVIDER=openai_compatible
+# OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+# OPENAI_API_KEY=
+# OPENAI_MODEL=qwen2.5vl:7b
+
+# ------------------------------------------------------------------------------
+# 2) Google Gemini Interactions API (supported regions)
+# ------------------------------------------------------------------------------
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-4-hydrogen
+GEMINI_THINKING_LEVEL=low

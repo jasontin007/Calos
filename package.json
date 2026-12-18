@@ -1,0 +1,11 @@
+{
+  "name": "calos",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "dev:api": "pnpm --filter @calos/api dev",
+    "dev:mobile": "pnpm --filter @calos/mobile start"
+  }
+}

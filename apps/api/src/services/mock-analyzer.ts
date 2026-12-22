@@ -21,6 +21,7 @@ function buildNotFoodResponse(locale: Locale): FoodAnalysisResponse {
     mealTitle: locale === 'zh-TW' ? '非食物圖片' : 'Not food',
     suggestedMealType: 'snack',
     confidence: 'high',
+    category: 'other',
     items: [],
     totalCalories: 0,
     totalProteinG: 0,
@@ -41,6 +42,8 @@ function buildLabelResponse(locale: Locale): FoodAnalysisResponse {
     mealTitle: isZh ? '無糖高纖豆漿（營養標示）' : 'Unsweetened Soy Milk (Nutrition Label)',
     suggestedMealType: 'breakfast',
     confidence: 'high',
+    category: 'packaged',
+    assumption: isZh ? '按包裝標示每份份量換算' : 'Based on the labelled serving size',
     items: [
       {
         name: isZh ? '無糖高纖豆漿' : 'Unsweetened High-Fiber Soy Milk',
@@ -70,6 +73,8 @@ function buildLatteResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
     mealTitle: isZh ? '冰拿鐵與可頌' : 'Iced Latte & Butter Croissant',
     suggestedMealType: 'breakfast',
     confidence: 'high',
+    category: 'other',
+    assumption: isZh ? '按一般一人份量估算' : 'Based on a regular single serving',
     items: [
       {
         name: isZh ? '冰拿鐵（全脂奶）' : 'Iced Latte (Whole Milk)',
@@ -111,6 +116,8 @@ function buildTeaDrinkResponse(
     mealTitle: isZh ? '手搖茉莉綠茶（正常糖）' : 'Hand-shaken Jasmine Green Tea (Regular Sugar)',
     suggestedMealType: 'snack',
     confidence: 'high',
+    category: 'drink',
+    assumption: isZh ? '按全糖、中杯估算' : 'Based on full sugar, medium cup',
     items: [
       {
         name: isZh ? '茉莉綠茶（含蔗糖）' : 'Jasmine Green Tea (Sweetened)',
@@ -140,6 +147,8 @@ function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
     mealTitle: isZh ? '滷雞腿便當與配菜' : 'Braised Chicken Drumstick Bento',
     suggestedMealType: 'lunch',
     confidence: 'medium',
+    category: 'two_dish',
+    assumption: isZh ? '按正常飯量、一般油量及汁量估算' : 'Based on normal rice, regular oil and sauce',
     items: [
       {
         name: isZh ? '滷雞腿（帶皮）' : 'Braised Chicken Drumstick (with skin)',
@@ -196,6 +205,8 @@ function buildSaladBowlResponse(locale: Locale, sourceKind: 'photo_food' | 'text
     mealTitle: isZh ? '舒肥雞胸藜麥沙拉碗' : 'Grilled Chicken Quinoa Salad Bowl',
     suggestedMealType: 'lunch',
     confidence: 'high',
+    category: 'other',
+    assumption: isZh ? '按一般一人份量估算' : 'Based on a regular single serving',
     items: [
       {
         name: isZh ? '舒肥雞胸肉' : 'Grilled Chicken Breast',
@@ -518,6 +529,8 @@ export async function mockAnalyzeText(
       mealTitle: rawText.length > 36 ? `${rawText.slice(0, 36)}...` : rawText,
       suggestedMealType: 'lunch',
       confidence: 'medium',
+      category: 'other',
+      assumption: isZh ? '按一般一人份量估算' : 'Based on a regular single serving',
       items: [
         {
           name: rawText,

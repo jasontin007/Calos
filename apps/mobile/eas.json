@@ -26,7 +26,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app"
-      }
+      },
+      "autoIncrement": true
     }
   }
 }

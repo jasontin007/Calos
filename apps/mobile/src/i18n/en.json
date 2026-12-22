@@ -35,7 +35,9 @@
     "carbsShort": "C",
     "fat": "Fat",
     "fatShort": "F",
-    "calories": "Calories"
+    "calories": "Calories",
+    "crashTitle": "Something went wrong",
+    "crashBody": "Your records are still saved on this device. Please retry, or reopen the app if it keeps happening."
   },
   "tabs": {
     "today": "Today",
@@ -204,7 +206,10 @@
     "loggedAt": "Logged At",
     "sourceType": "Source",
     "missingPhoto": "Local thumbnail unavailable",
-    "notFound": "Meal not found"
+    "notFound": "Meal not found",
+    "discardTitle": "Discard unsaved changes?",
+    "discardBody": "Going back will discard your edits.",
+    "discardConfirm": "Discard"
   },
   "trends": {
     "eyebrow": "INSIGHTS",

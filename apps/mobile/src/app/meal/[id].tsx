@@ -14,7 +14,11 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  useLocalSearchParams,
+  usePreventRemove,
+  useRouter,
+} from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
@@ -202,6 +206,12 @@ export default function MealDetailScreen() {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
   const router = useRouter();
+  const [allowLeave, setAllowLeave] = useState(false);
+  const allowLeaveRef = useRef(false);
+  const markAllowLeave = useCallback(() => {
+    allowLeaveRef.current = true;
+    setAllowLeave(true);
+  }, []);
 
   const db = useAppStore((s) => s.db);
   const profile = useAppStore((s) => s.profile);
@@ -329,6 +339,27 @@ export default function MealDetailScreen() {
       initialSnapshotRef.current
     );
   }, [meal, title, dateKey, timeText, mealType, userNote, items]);
+
+  // Warn before leaving with unsaved edits (back button, swipe-back, Android back).
+  // usePreventRemove is the native-stack-safe mechanism; beforeRemove
+  // preventDefault is not reliable there.
+  usePreventRemove(isDirty && !allowLeave, ({ repeat }) => {
+    if (allowLeaveRef.current) {
+      repeat();
+      return;
+    }
+    Alert.alert(t('mealDetail.discardTitle'), t('mealDetail.discardBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('mealDetail.discardConfirm'),
+        style: 'destructive',
+        onPress: () => {
+          markAllowLeave();
+          repeat();
+        },
+      },
+    ]);
+  });
 
   const metaDateLabel = useMemo(() => {
     if (!isValidCalendarDateKey(dateKey)) {
@@ -572,6 +603,7 @@ export default function MealDetailScreen() {
         tone: 'success',
         durationMs: 2000,
       });
+      markAllowLeave();
       router.back();
     } catch {
       setValidationError(t('errors.generic'));
@@ -594,6 +626,7 @@ export default function MealDetailScreen() {
     router,
     t,
     isRefining,
+    markAllowLeave,
   ]);
 
   const handleDeleteMeal = useCallback(() => {
@@ -617,13 +650,14 @@ export default function MealDetailScreen() {
               await deleteMeal(db, meal.id);
               await deleteThumbnail(meal.photoLocalUri);
               bumpDataVersion();
+              markAllowLeave();
               router.back();
             })();
           },
         },
       ]
     );
-  }, [db, meal, bumpDataVersion, router, t]);
+  }, [db, meal, bumpDataVersion, router, t, markAllowLeave]);
 
   if (loading) {
     return (

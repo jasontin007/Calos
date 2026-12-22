@@ -35,7 +35,9 @@
     "carbsShort": "碳",
     "fat": "脂肪",
     "fatShort": "脂",
-    "calories": "熱量"
+    "calories": "熱量",
+    "crashTitle": "出了點問題",
+    "crashBody": "你的紀錄仍保存在此裝置。請重試，若持續發生請重新開啟 App。"
   },
   "tabs": {
     "today": "今日",
@@ -204,7 +206,10 @@
     "loggedAt": "用餐時間",
     "sourceType": "來源方式",
     "missingPhoto": "找不到本機照片縮圖",
-    "notFound": "找不到此筆餐點紀錄"
+    "notFound": "找不到此筆餐點紀錄",
+    "discardTitle": "放棄尚未儲存的變更？",
+    "discardBody": "返回後此次修改不會保存。",
+    "discardConfirm": "放棄變更"
   },
   "trends": {
     "eyebrow": "本週洞察",

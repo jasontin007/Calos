@@ -9,15 +9,20 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "app.calos.mobile"
+      "bundleIdentifier": "app.calos.mobile",
+      "buildNumber": "1"
     },
     "android": {
       "package": "app.calos.mobile",
       "versionCode": 2,
       "permissions": [
-        "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO"
-      ]
+        "android.permission.CAMERA"
+      ],
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0d544a"
+      }
     },
     "plugins": [
       "expo-router",
@@ -49,6 +54,12 @@
         "projectId": "4eaa1db7-4a5e-4a09-abf5-04210a094e91"
       }
     },
-    "owner": "jasontin007"
+    "owner": "jasontin007",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0d544a"
+    }
   }
 }

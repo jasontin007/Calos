@@ -13,6 +13,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 import { setAppLocale } from '../i18n';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { GlassToastHost } from '../components/GlassToastHost';
 import { openExpoDb } from '../db/client';
 import { runMigrations } from '../db/migrations';
@@ -137,7 +138,13 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.rootFlex}>
       <SafeAreaProvider>
         <ThemeProvider themeMode={profile?.themeMode ?? 'system'}>
-          <RootNavigator />
+          <ErrorBoundary
+            title={t('common.crashTitle')}
+            body={t('common.crashBody')}
+            retryLabel={t('common.retry')}
+          >
+            <RootNavigator />
+          </ErrorBoundary>
           <GlassToastHost />
         </ThemeProvider>
       </SafeAreaProvider>

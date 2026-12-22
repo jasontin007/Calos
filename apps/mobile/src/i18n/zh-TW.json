@@ -194,7 +194,47 @@
     "emptyItemsError": "請至少保留一個食物品項。",
     "emptyItemNameError": "請填寫所有品項的名稱（不可為空白）",
     "emptyPortionError": "請輸入大於 0 的有效份量數字",
-    "invalidDateTimeError": "請輸入有效的日期 (YYYY-MM-DD) 與時間 (HH:mm)"
+    "invalidDateTimeError": "請輸入有效的日期 (YYYY-MM-DD) 與時間 (HH:mm)",
+    "quickChips": {
+      "title": "快速調整",
+      "hint": "撳一下即時重算，唔使再叫 AI；會記住你嘅選擇",
+      "remembered": "已記住你嘅選擇",
+      "groups": {
+        "sweetness": "甜度",
+        "cup_size": "杯型",
+        "milk": "奶類",
+        "toppings": "加料",
+        "rice_amount": "飯量",
+        "oil_sauce": "油量／汁量",
+        "portion_eaten": "食咗幾多"
+      },
+      "chips": {
+        "no_sugar": "走甜",
+        "less_sweet": "少甜",
+        "slightly_sweet": "微甜",
+        "full_sugar": "全糖",
+        "small": "細杯",
+        "medium": "中杯",
+        "large": "大杯",
+        "fresh_milk": "鮮奶",
+        "creamer": "奶精",
+        "oat_milk": "燕麥奶",
+        "pearls": "珍珠",
+        "cheese_foam": "奶蓋",
+        "coconut_jelly": "椰果",
+        "veg_base": "菜底",
+        "half_rice": "半飯",
+        "less_rice": "少飯",
+        "normal_rice": "正常",
+        "more_rice": "多飯",
+        "less_oil_no_sauce": "走汁少油",
+        "regular_oil": "一般",
+        "extra_oil_sauce": "偏油多汁",
+        "half_eaten": "一半",
+        "two_thirds_eaten": "2/3",
+        "whole": "全部"
+      }
+    }
   },
   "mealDetail": {
     "title": "餐點詳情",

@@ -19,3 +19,6 @@ coverage/
 *.p8
 *.p12
 *.mobileprovision
+# Generated placeholder icons (scripts/generate-icons.mjs)
+apps/mobile/assets/icon.png
+apps/mobile/assets/splash-icon.png

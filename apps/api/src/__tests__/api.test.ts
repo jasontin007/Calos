@@ -548,6 +548,8 @@ describe('Calos Hono API (@calos/api)', () => {
             proteinG: 0,
             carbsG: 40,
             fatG: 0,
+            sugarG: null,
+            sodiumMg: null,
           },
         ],
         totalCalories: baseMeal.totalCalories + 160,

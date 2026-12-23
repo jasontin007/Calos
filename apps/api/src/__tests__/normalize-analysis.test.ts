@@ -307,3 +307,61 @@ describe('normalizeAnalysisResponse & Nutrition Label Recovery', () => {
     expect(dishesMedium.mealTitle).toBe('Grilled Salmon');
   });
 });
+
+describe('category fallback inference', () => {
+  function baseRaw(mealTitle: string, extra: Record<string, unknown> = {}) {
+    return {
+      status: 'ok',
+      sourceKind: 'text_ai',
+      mealTitle,
+      suggestedMealType: 'lunch',
+      confidence: 'high',
+      items: [
+        { name: mealTitle, portionLabel: '1 份', estimatedGrams: 500, calories: 600, proteinG: 20, carbsG: 80, fatG: 20 },
+      ],
+      totalCalories: 600,
+      totalProteinG: 20,
+      totalCarbsG: 80,
+      totalFatG: 20,
+      ...extra,
+    };
+  }
+
+  it('infers drink for 珍珠奶茶 when model returns other and no assumption', () => {
+    const n = normalizeAnalysisResponse(baseRaw('珍珠奶茶', { category: 'other' }), { locale: 'zh-TW' });
+    expect(n.category).toBe('drink');
+    expect(n.assumption).toBe('按全糖、中杯、鮮奶估算');
+  });
+
+  it('infers two_dish for 兩餸飯 ahead of generic rice keywords', () => {
+    const n = normalizeAnalysisResponse(baseRaw('兩餸飯'), { locale: 'zh-TW' });
+    expect(n.category).toBe('two_dish');
+    expect(n.assumption).toContain('正常飯量');
+  });
+
+  it('infers rice_noodle for 炒飯 and soup_noodle for 湯麵', () => {
+    expect(normalizeAnalysisResponse(baseRaw('揚州炒飯'), { locale: 'zh-TW' }).category).toBe('rice_noodle');
+    expect(normalizeAnalysisResponse(baseRaw('雲吞湯麵'), { locale: 'zh-TW' }).category).toBe('soup_noodle');
+  });
+
+  it('stays other for unrecognised meals', () => {
+    const n = normalizeAnalysisResponse(baseRaw('神秘料理'), { locale: 'zh-TW' });
+    expect(n.category).toBe('other');
+    expect(n.assumption).toBe('按一般一人份量估算');
+  });
+
+  it('keeps a correct model category and assumption untouched', () => {
+    const n = normalizeAnalysisResponse(
+      baseRaw('珍珠奶茶', { category: 'drink', assumption: '按微糖、大杯估算' }),
+      { locale: 'zh-TW' }
+    );
+    expect(n.category).toBe('drink');
+    expect(n.assumption).toBe('按微糖、大杯估算');
+  });
+
+  it('uses English default assumption for en locale', () => {
+    const n = normalizeAnalysisResponse(baseRaw('Bubble Tea'), { locale: 'en' });
+    expect(n.category).toBe('drink');
+    expect(n.assumption).toContain('full sugar');
+  });
+});

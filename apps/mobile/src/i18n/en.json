@@ -194,7 +194,47 @@
     "emptyItemsError": "Please keep at least one food item.",
     "emptyItemNameError": "Please enter a name for every item (cannot be blank)",
     "emptyPortionError": "Please enter a valid portion quantity greater than 0",
-    "invalidDateTimeError": "Please enter a valid date (YYYY-MM-DD) and time (HH:mm)"
+    "invalidDateTimeError": "Please enter a valid date (YYYY-MM-DD) and time (HH:mm)",
+    "quickChips": {
+      "title": "Quick adjust",
+      "hint": "Tap to recalculate instantly, no extra AI call; your choices are remembered",
+      "remembered": "remembered",
+      "groups": {
+        "sweetness": "Sweetness",
+        "cup_size": "Cup size",
+        "milk": "Milk",
+        "toppings": "Toppings",
+        "rice_amount": "Rice amount",
+        "oil_sauce": "Oil / sauce",
+        "portion_eaten": "Portion eaten"
+      },
+      "chips": {
+        "no_sugar": "No sugar",
+        "less_sweet": "Less sweet",
+        "slightly_sweet": "Slightly sweet",
+        "full_sugar": "Full sugar",
+        "small": "Small",
+        "medium": "Medium",
+        "large": "Large",
+        "fresh_milk": "Fresh milk",
+        "creamer": "Creamer",
+        "oat_milk": "Oat milk",
+        "pearls": "Pearls",
+        "cheese_foam": "Cheese foam",
+        "coconut_jelly": "Coconut jelly",
+        "veg_base": "Veg base",
+        "half_rice": "Half rice",
+        "less_rice": "Less rice",
+        "normal_rice": "Normal",
+        "more_rice": "Extra rice",
+        "less_oil_no_sauce": "Less oil, no sauce",
+        "regular_oil": "Regular",
+        "extra_oil_sauce": "Extra oil & sauce",
+        "half_eaten": "Half",
+        "two_thirds_eaten": "2/3",
+        "whole": "All"
+      }
+    }
   },
   "mealDetail": {
     "title": "Meal Details",

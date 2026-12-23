@@ -8,3 +8,4 @@ export * from './nutrition/meal-math.js';
 export * from './nutrition/portion-scale.js';
 export * from './nutrition/streak.js';
 export * from './nutrition/units.js';
+export * from './nutrition/quick-chips.js';

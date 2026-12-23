@@ -23,6 +23,7 @@ function sampleMeal(overrides?: Partial<FoodAnalysisResponse>): FoodAnalysisResp
     mealTitle: 'Braised Chicken Bento',
     suggestedMealType: 'lunch',
     confidence: 'high',
+    category: 'other',
     items: [
       {
         name: 'Chicken Drumstick',

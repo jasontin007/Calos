@@ -318,6 +318,8 @@ export default function CaptureScreen() {
         eatenAt,
         sourceType: response.sourceKind,
         aiConfidence: response.confidence,
+        aiCategory: response.category,
+        aiAssumption: response.assumption ?? null,
         userNote: options.userNote,
         tempPhotoUri: options.tempPhotoUri,
         aiImageBase64: options.aiImageBase64,

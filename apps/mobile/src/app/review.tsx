@@ -29,12 +29,19 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import {
+  applyQuickChipDelta,
   computeMealTotals,
+  computeQuickChipDelta,
   computeScaledItemValues,
+  defaultQuickChipSelection,
+  getQuickChipGroups,
+  toggleQuickChip,
   type FoodAnalysisResponse,
+  type MealCategory,
   type MealItemDraft,
   type MealSourceType,
   type MealType,
+  type QuickChipSelection,
 } from '@calos/shared';
 import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
@@ -45,6 +52,13 @@ import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner'
 import { generateUuidV4 } from '../db/client';
 import { createMeal } from '../db/repositories/mealsRepo';
 import { ApiClientError, analyzeRefine } from '../services/api-client';
+import {
+  applyChipDeltaToItems,
+  initialQuickChipSelection,
+  loadQuickChipPrefs,
+  saveQuickChipPreference,
+  type QuickChipPrefs,
+} from '../services/quick-chips';
 import {
   hapticLight,
   hapticMedium,
@@ -207,6 +221,16 @@ export default function ReviewScreen() {
   const [userNote, setUserNote] = useState(draft.userNote ?? '');
   const [items, setItems] = useState<MealItemDraft[]>(draft.items);
   const [aiConfidence, setAiConfidence] = useState(draft.aiConfidence);
+  const [aiCategory, setAiCategory] = useState<MealCategory>(draft.aiCategory);
+  const [aiAssumption, setAiAssumption] = useState<string | null>(
+    draft.aiAssumption
+  );
+  const [chipSelection, setChipSelection] = useState<QuickChipSelection>(() =>
+    defaultQuickChipSelection(draft.aiCategory, null)
+  );
+  const [chipPrefs, setChipPrefs] = useState<QuickChipPrefs>({});
+  const [rememberedGroups, setRememberedGroups] = useState<string[]>([]);
+  const chipTouchedRef = useRef(false);
 
   const [refineInstruction, setRefineInstruction] = useState('');
   const [isRefining, setIsRefining] = useState(false);
@@ -242,6 +266,11 @@ export default function ReviewScreen() {
     setUserNote(draft.userNote ?? '');
     setItems(draft.items);
     setAiConfidence(draft.aiConfidence);
+    setAiCategory(draft.aiCategory);
+    setAiAssumption(draft.aiAssumption);
+    chipTouchedRef.current = false;
+    setChipSelection(defaultQuickChipSelection(draft.aiCategory, null));
+    setRememberedGroups([]);
     setPreviewFailed(false);
   }, [
     draft.mealTitle,
@@ -251,7 +280,31 @@ export default function ReviewScreen() {
     draft.userNote,
     draft.items,
     draft.aiConfidence,
+    draft.aiCategory,
+    draft.aiAssumption,
   ]);
+
+  // Load remembered Quick Chip preferences once per draft/category.
+  useEffect(() => {
+    if (!db || getQuickChipGroups(aiCategory).length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void loadQuickChipPrefs(db).then((prefs) => {
+      if (cancelled) {
+        return;
+      }
+      setChipPrefs(prefs);
+      if (!chipTouchedRef.current) {
+        const initial = initialQuickChipSelection(aiCategory, prefs);
+        setChipSelection(initial.selection);
+        setRememberedGroups(initial.rememberedGroups);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, aiCategory]);
 
   const previewUri = useMemo(() => {
     if (draft.tempPhotoUri) {
@@ -260,7 +313,52 @@ export default function ReviewScreen() {
     return resolveThumbnailUri(draft.existingPhotoRelativeUri);
   }, [draft.tempPhotoUri, draft.existingPhotoRelativeUri]);
 
-  const totals = useMemo(() => computeMealTotals(items), [items]);
+  const baseTotals = useMemo(() => computeMealTotals(items), [items]);
+  const chipDelta = useMemo(
+    () =>
+      computeQuickChipDelta(aiCategory, chipSelection, {
+        calories: baseTotals.totalCalories,
+        proteinG: baseTotals.totalProteinG,
+        carbsG: baseTotals.totalCarbsG,
+        fatG: baseTotals.totalFatG,
+      }),
+    [aiCategory, chipSelection, baseTotals]
+  );
+  const totals = useMemo(() => {
+    const adjusted = applyQuickChipDelta(
+      {
+        calories: baseTotals.totalCalories,
+        proteinG: baseTotals.totalProteinG,
+        carbsG: baseTotals.totalCarbsG,
+        fatG: baseTotals.totalFatG,
+      },
+      chipDelta
+    );
+    return {
+      totalCalories: adjusted.calories,
+      totalProteinG: adjusted.proteinG,
+      totalCarbsG: adjusted.carbsG,
+      totalFatG: adjusted.fatG,
+    };
+  }, [baseTotals, chipDelta]);
+
+  const handleChipPress = useCallback(
+    (groupId: string, chipId: string) => {
+      hapticSelection();
+      chipTouchedRef.current = true;
+      setChipSelection((prev) => {
+        const next = toggleQuickChip(aiCategory, prev, groupId, chipId);
+        if (db) {
+          void saveQuickChipPreference(db, aiCategory, next).catch(
+            () => undefined
+          );
+          setChipPrefs((prefs) => ({ ...prefs, [aiCategory]: next }));
+        }
+        return next;
+      });
+    },
+    [aiCategory, db]
+  );
   const targetTotalCalories = Math.round(totals.totalCalories);
   const [displayCalories, setDisplayCalories] = useState(targetTotalCalories);
   const displayCaloriesRef = useRef(targetTotalCalories);
@@ -380,7 +478,9 @@ export default function ReviewScreen() {
           (locale === 'zh-TW' ? '我的餐點' : 'My Meal'),
         suggestedMealType: mealType,
         confidence: aiConfidence ?? 'medium',
-        items: items.map((item) => {
+        category: aiCategory,
+        assumption: aiAssumption ?? undefined,
+        items: applyChipDeltaToItems(items, chipDelta).map((item) => {
           const scaled = computeScaledItemValues(item);
           return {
             name: item.name.trim() || 'Food',
@@ -424,6 +524,14 @@ export default function ReviewScreen() {
       setMealTitle(refined.mealTitle);
       setMealType(refined.suggestedMealType);
       setAiConfidence(refined.confidence);
+      setAiCategory(refined.category);
+      setAiAssumption(refined.assumption ?? null);
+      // Refined values already include the chip adjustment, so reset to
+      // baseline chips to avoid counting the delta twice. Mark touched so
+      // the preference loader does not re-apply remembered chips on top.
+      chipTouchedRef.current = true;
+      setChipSelection(defaultQuickChipSelection(refined.category, null));
+      setRememberedGroups([]);
       setItems(
         refined.items.map((it, idx) => ({
           name: it.name,
@@ -469,6 +577,9 @@ export default function ReviewScreen() {
     mealTitle,
     mealType,
     aiConfidence,
+    aiCategory,
+    aiAssumption,
+    chipDelta,
     items,
     totals,
     apiBaseUrl,
@@ -487,12 +598,14 @@ export default function ReviewScreen() {
       return;
     }
 
-    const sanitizedItems = items.map((item, idx) => ({
+    const sanitizedItems = applyChipDeltaToItems(items, chipDelta).map(
+      (item, idx) => ({
       ...item,
-      name: item.name.trim(),
-      portionLabel: item.portionLabel.trim(),
-      sortOrder: idx,
-    }));
+        name: item.name.trim(),
+        portionLabel: item.portionLabel.trim(),
+        sortOrder: idx,
+      })
+    );
 
     if (sanitizedItems.some((item) => item.name.length === 0)) {
       setValidationError(t('review.emptyItemNameError'));
@@ -578,6 +691,7 @@ export default function ReviewScreen() {
     db,
     isSaving,
     items,
+    chipDelta,
     dateKey,
     timeText,
     mealTitle,
@@ -748,6 +862,16 @@ export default function ReviewScreen() {
                     {t('common.kcal')}
                   </Text>
                 </View>
+                {aiAssumption ? (
+                  <Text
+                    style={[
+                      styles.assumptionText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {aiAssumption}
+                  </Text>
+                ) : null}
 
                 <View style={styles.macroTilesRow}>
                   <View
@@ -828,7 +952,83 @@ export default function ReviewScreen() {
               </GlassCard>
             </BentoEntrance>
 
-            <BentoEntrance index={2}>
+            {getQuickChipGroups(aiCategory).length > 0 && (
+              <BentoEntrance index={2}>
+                <GlassCard radius={RADII.xl} contentStyle={styles.card}>
+                  <Text
+                    style={[styles.label, { color: colors.textSecondary }]}
+                  >
+                    {t('review.quickChips.title')}
+                  </Text>
+                  {getQuickChipGroups(aiCategory).map((group) => (
+                    <View key={group.id} style={styles.quickChipGroup}>
+                      <Text
+                        style={[
+                          styles.quickChipGroupLabel,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {t(`review.quickChips.groups.${group.id}`)}
+                        {rememberedGroups.includes(group.id)
+                          ? ` · ${t('review.quickChips.remembered')}`
+                          : ''}
+                      </Text>
+                      <View style={styles.quickChipsRow}>
+                        {group.chips.map((chip) => {
+                          const active = (
+                            chipSelection[group.id] ?? [group.baselineChipId]
+                          ).includes(chip.id);
+                          return (
+                            <Pressable
+                              key={chip.id}
+                              onPress={() => handleChipPress(group.id, chip.id)}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: active }}
+                              style={({ pressed }) => [
+                                styles.quickChip,
+                                {
+                                  backgroundColor: active
+                                    ? colors.brandPrimarySoft
+                                    : colors.glassInner,
+                                  borderColor: active
+                                    ? colors.brandPrimary
+                                    : colors.glassBorder,
+                                  transform: [{ scale: pressed ? 0.95 : 1 }],
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.quickChipText,
+                                  {
+                                    color: active
+                                      ? colors.brandPrimary
+                                      : colors.textSecondary,
+                                    fontWeight: active ? '700' : '400',
+                                  },
+                                ]}
+                              >
+                                {t(`review.quickChips.chips.${chip.id}`)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))}
+                  <Text
+                    style={[
+                      styles.quickChipsHint,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('review.quickChips.hint')}
+                  </Text>
+                </GlassCard>
+              </BentoEntrance>
+            )}
+
+            <BentoEntrance index={3}>
               <GlassCard radius={RADII.xl} contentStyle={styles.card}>
                 <Text style={[styles.label, { color: colors.textSecondary }]}>
                   {t('review.mealTitleLabel')}
@@ -1437,5 +1637,36 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontSize: 16,
     fontWeight: '700',
+  },
+  assumptionText: {
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: SPACING.xs,
+  },
+  quickChipGroup: {
+    marginTop: SPACING.sm,
+  },
+  quickChipGroupLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: SPACING.xs,
+  },
+  quickChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+  },
+  quickChip: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADII.pill,
+    borderWidth: 1.5,
+  },
+  quickChipText: {
+    fontSize: 13.5,
+  },
+  quickChipsHint: {
+    fontSize: 11.5,
+    marginTop: SPACING.sm,
   },
 });

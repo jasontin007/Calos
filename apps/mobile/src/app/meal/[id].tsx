@@ -448,6 +448,7 @@ export default function MealDetailScreen() {
           (locale === 'zh-TW' ? '我的餐點' : 'My Meal'),
         suggestedMealType: mealType,
         confidence: meal.aiConfidence ?? 'medium',
+        category: 'other',
         items: items.map((item) => {
           const scaled = computeScaledItemValues(item);
           return {

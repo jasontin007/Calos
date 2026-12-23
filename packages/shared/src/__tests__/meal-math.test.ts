@@ -130,6 +130,7 @@ describe('meal-math calculations', () => {
       mealTitle: 'Chicken Bento',
       suggestedMealType: 'lunch',
       confidence: 'high',
+      category: 'other',
       items: [
         {
           name: 'Grilled Chicken Leg',
@@ -170,6 +171,7 @@ describe('meal-math calculations', () => {
       mealTitle: '   ',
       suggestedMealType: 'snack',
       confidence: 'high',
+      category: 'other',
       items: [
         {
           name: 'Sneaker',
@@ -202,6 +204,7 @@ describe('meal-math calculations', () => {
       mealTitle: '',
       suggestedMealType: 'snack',
       confidence: 'low',
+      category: 'other',
       items: [],
       totalCalories: 0,
       totalProteinG: 0,

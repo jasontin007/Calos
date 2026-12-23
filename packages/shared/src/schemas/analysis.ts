@@ -15,6 +15,17 @@ export type SourceKind = z.infer<typeof SourceKindSchema>;
 export const ConfidenceSchema = z.enum(['high', 'medium', 'low']);
 export type Confidence = z.infer<typeof ConfidenceSchema>;
 
+export const MealCategorySchema = z.enum([
+  'drink',
+  'rice_noodle',
+  'two_dish',
+  'soup_noodle',
+  'dim_sum',
+  'packaged',
+  'other',
+]);
+export type MealCategory = z.infer<typeof MealCategorySchema>;
+
 export const ImageMimeTypeSchema = z.enum(['image/jpeg', 'image/png', 'image/webp']);
 export type ImageMimeType = z.infer<typeof ImageMimeTypeSchema>;
 
@@ -41,6 +52,10 @@ export const FoodAnalysisResponseSchema = z
     mealTitle: z.string().trim(),
     suggestedMealType: MealTypeSchema,
     confidence: ConfidenceSchema,
+    // Quick Chips category; defaults to 'other' so older responses still parse.
+    category: MealCategorySchema.default('other'),
+    // Short baseline-assumption sentence shown on the review screen.
+    assumption: z.string().trim().max(200).optional(),
     items: z.array(AnalyzedFoodItemSchema).max(20),
     totalCalories: z.number().finite().nonnegative().default(0),
     totalProteinG: z.number().finite().nonnegative().default(0),
@@ -127,6 +142,19 @@ export const FOOD_ANALYSIS_JSON_SCHEMA = {
     mealTitle: { type: 'string' },
     suggestedMealType: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    category: {
+      type: 'string',
+      enum: [
+        'drink',
+        'rice_noodle',
+        'two_dish',
+        'soup_noodle',
+        'dim_sum',
+        'packaged',
+        'other',
+      ],
+    },
+    assumption: { type: 'string' },
     notes: { type: 'string' },
     items: {
       type: 'array',

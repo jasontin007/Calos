@@ -5,6 +5,7 @@ import {
   type Confidence,
   type FoodAnalysisResponse,
   type Locale,
+  type MealCategory,
   type MealType,
   type SourceKind,
 } from '@calos/shared';
@@ -23,6 +24,59 @@ const VALID_MEAL_TYPES: ReadonlySet<MealType> = new Set([
 ]);
 
 const VALID_CONFIDENCES: ReadonlySet<Confidence> = new Set(['high', 'medium', 'low']);
+
+const VALID_CATEGORIES: ReadonlySet<MealCategory> = new Set([
+  'drink',
+  'rice_noodle',
+  'two_dish',
+  'soup_noodle',
+  'dim_sum',
+  'packaged',
+  'other',
+]);
+
+// Deterministic fallback when the model omits category or returns 'other'.
+// Order matters: drink first, then two_dish / soup_noodle / dim_sum before
+// the generic rice/noodle keywords (兩餸飯 contains 飯, 湯麵 contains 麵).
+const CATEGORY_KEYWORDS: ReadonlyArray<readonly [MealCategory, readonly string[]]> = [
+  [
+    'drink',
+    [
+      '奶茶', '珍珠', '手搖', '咖啡', '拿鐵', '果汁', '茶飲', '奶昔', '汽水',
+      'bubble tea', 'boba', 'milk tea', 'coffee', 'latte', 'juice', 'smoothie',
+    ],
+  ],
+  ['two_dish', ['兩餸', '雙餸', '便當', 'two-dish', 'two dish', 'bento']],
+  [
+    'soup_noodle',
+    ['湯麵', '湯麪', '拉麵', '米線', '河粉', '湯粉', '牛肉麵', 'ramen', 'pho', 'noodle soup'],
+  ],
+  ['dim_sum', ['點心', '蝦餃', '燒賣', 'dim sum', 'siu mai', 'har gow']],
+  [
+    'rice_noodle',
+    ['炒飯', '碟頭', '炒麵', '炒麪', '撈麵', '撈麪', '飯', 'fried rice', 'chow mein', 'rice plate'],
+  ],
+];
+
+export function inferMealCategory(mealTitle: string, itemNames: readonly string[]): MealCategory {
+  const haystack = [mealTitle, ...itemNames].join(' ').toLowerCase();
+  for (const [category, keywords] of CATEGORY_KEYWORDS) {
+    if (keywords.some((keyword) => haystack.includes(keyword))) {
+      return category;
+    }
+  }
+  return 'other';
+}
+
+const DEFAULT_ASSUMPTIONS: Record<MealCategory, { zh: string; en: string }> = {
+  drink: { zh: '按全糖、中杯、鮮奶估算', en: 'Estimated as full sugar, medium cup, fresh milk' },
+  two_dish: { zh: '按正常飯量、一般油量及汁量估算', en: 'Estimated with a normal rice portion and regular oil/sauce' },
+  rice_noodle: { zh: '按正常飯量、一般油量及汁量估算', en: 'Estimated with a normal portion and regular oil/sauce' },
+  soup_noodle: { zh: '按一般湯底、正常麵量估算', en: 'Estimated with regular broth and a normal noodle portion' },
+  dim_sum: { zh: '按一般一件份量估算', en: 'Estimated per typical piece' },
+  packaged: { zh: '按包裝標示份量估算', en: 'Estimated from the package serving size' },
+  other: { zh: '按一般一人份量估算', en: 'Estimated as a typical single serving' },
+};
 
 const VALID_SOURCE_KINDS: ReadonlySet<SourceKind> = new Set([
   'photo_food',
@@ -365,12 +419,39 @@ export function normalizeAnalysisResponse(
       .join(isZh ? '、' : ' & ');
   }
 
+  // Category/assumption: keep the model's values when present; the model
+  // often omits them or returns 'other', so fall back to deterministic
+  // keyword inference from the title + item names.
+  const rawCategory = pickString(raw.category)?.toLowerCase();
+  let category: MealCategory =
+    rawCategory && VALID_CATEGORIES.has(rawCategory as MealCategory)
+      ? (rawCategory as MealCategory)
+      : 'other';
+  if (status === 'ok' && category === 'other') {
+    category = inferMealCategory(
+      mealTitle,
+      normalizedItems.map((item) => item.name)
+    );
+    if (category === 'other' && sourceKind === 'photo_label') {
+      category = 'packaged';
+    }
+  }
+  const assumption =
+    pickString(raw.assumption)?.slice(0, 200) ??
+    (status === 'ok'
+      ? isZh
+        ? DEFAULT_ASSUMPTIONS[category].zh
+        : DEFAULT_ASSUMPTIONS[category].en
+      : undefined);
+
   const candidate = {
     status,
     sourceKind,
     mealTitle,
     suggestedMealType,
     confidence,
+    category,
+    ...(assumption ? { assumption } : {}),
     items: normalizedItems,
     totalCalories: topCalories,
     totalProteinG: topProteinG,

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   Confidence,
   ImageMimeType,
+  MealCategory,
   MealItemDraft,
   MealSourceType,
   MealType,
@@ -15,6 +16,8 @@ export interface ReviewDraftData {
   eatenAt: string;
   sourceType: MealSourceType;
   aiConfidence: Confidence | null;
+  aiCategory: MealCategory;
+  aiAssumption: string | null;
   userNote: string | null;
   tempPhotoUri: string | null;
   aiImageBase64: string | null;
@@ -23,8 +26,13 @@ export interface ReviewDraftData {
   items: MealItemDraft[];
 }
 
-export type ReviewDraftInput = Omit<ReviewDraftData, 'existingPhotoRelativeUri'> & {
+export type ReviewDraftInput = Omit<
+  ReviewDraftData,
+  'existingPhotoRelativeUri' | 'aiCategory' | 'aiAssumption'
+> & {
   existingPhotoRelativeUri?: string | null;
+  aiCategory?: MealCategory;
+  aiAssumption?: string | null;
 };
 
 export interface ReviewDraftState extends ReviewDraftData {
@@ -72,6 +80,8 @@ function createInitialDraft(): ReviewDraftData {
     eatenAt: now.toISOString(),
     sourceType: 'manual',
     aiConfidence: null,
+    aiCategory: 'other',
+    aiAssumption: null,
     userNote: null,
     tempPhotoUri: null,
     aiImageBase64: null,
@@ -88,6 +98,8 @@ export const useReviewDraftStore = create<ReviewDraftState>((set) => ({
   setDraft: (draft) => {
     set({
       ...draft,
+      aiCategory: draft.aiCategory ?? 'other',
+      aiAssumption: draft.aiAssumption ?? null,
       existingPhotoRelativeUri: draft.existingPhotoRelativeUri ?? null,
       hasDraft: true,
     });

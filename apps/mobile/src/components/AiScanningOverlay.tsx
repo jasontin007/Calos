@@ -25,7 +25,7 @@ import { RADII, SPACING } from '../theme/tokens';
 import { GlassCard } from './GlassCard';
 
 export interface AiScanningOverlayProps {
-  mode: 'photo' | 'text';
+  mode: 'photo' | 'label' | 'text';
   photoUri?: string | null;
   textPreview?: string | null;
   compact?: boolean;
@@ -262,7 +262,7 @@ export function AiScanningOverlay({
           },
         ]}
       >
-        {mode === 'photo' && photoUri ? (
+        {mode !== 'text' && photoUri ? (
           <>
             <Image
               source={{ uri: photoUri }}

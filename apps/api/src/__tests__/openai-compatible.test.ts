@@ -33,6 +33,8 @@ function sampleMeal(overrides?: Partial<FoodAnalysisResponse>): FoodAnalysisResp
         proteinG: 26,
         carbsG: 4,
         fatG: 22,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: 'Steamed Rice',
@@ -42,12 +44,16 @@ function sampleMeal(overrides?: Partial<FoodAnalysisResponse>): FoodAnalysisResp
         proteinG: 5,
         carbsG: 57,
         fatG: 0.6,
+        sugarG: null,
+        sodiumMg: null,
       },
     ],
     totalCalories: 999, // Deliberately wrong to verify recomputeAnalysisTotals
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: 'Estimated from image',
     ...overrides,
   };

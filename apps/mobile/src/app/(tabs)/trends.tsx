@@ -171,6 +171,10 @@ export default function TrendsScreen() {
     let compliantDays = 0;
     let prevLoggedDays = 0;
     let prevTotalKcal = 0;
+    let sugarDays = 0;
+    let sugarTotal = 0;
+    let sodiumDays = 0;
+    let sodiumTotal = 0;
 
     for (let offset = -(rangeDays - 1); offset <= 0; offset += 1) {
       const dt = new Date(endUtc + offset * 86_400_000);
@@ -183,6 +187,16 @@ export default function TrendsScreen() {
         totalKcal += row.totalCalories;
         if (isCompliantDay(row, target)) {
           compliantDays += 1;
+        }
+        // Only days with label data count toward sugar/sodium averages;
+        // unknown days are excluded, never averaged in as 0.
+        if (row.totalSugarG !== null && row.totalSugarG !== undefined) {
+          sugarDays += 1;
+          sugarTotal += row.totalSugarG;
+        }
+        if (row.totalSodiumMg !== null && row.totalSodiumMg !== undefined) {
+          sodiumDays += 1;
+          sodiumTotal += row.totalSodiumMg;
         }
       }
     }
@@ -210,6 +224,10 @@ export default function TrendsScreen() {
       compliantDays,
       loggedDays,
       deltaFromPrev,
+      avgSugarG:
+        sugarDays > 0 ? Math.round((sugarTotal / sugarDays) * 10) / 10 : null,
+      avgSodiumMg:
+        sodiumDays > 0 ? Math.round(sodiumTotal / sodiumDays) : null,
     };
   }, [dailySummaries, profile?.targetCalories, todayDateKey, rangeDays]);
 
@@ -480,6 +498,28 @@ export default function TrendsScreen() {
                   </View>
                 </GlassCard>
               </View>
+              {(rangeKpi.avgSugarG !== null ||
+                rangeKpi.avgSodiumMg !== null) && (
+                <Text
+                  style={[
+                    TYPOGRAPHY.micro,
+                    tabularNums(),
+                    { color: colors.textSecondary, marginTop: 8 },
+                  ]}
+                >
+                  {t('trends.labelAvgNote')}{' '}
+                  {[
+                    rangeKpi.avgSugarG !== null
+                      ? `${t('common.sugar')} ${rangeKpi.avgSugarG}g`
+                      : null,
+                    rangeKpi.avgSodiumMg !== null
+                      ? `${t('common.sodium')} ${rangeKpi.avgSodiumMg}mg`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              )}
             </BentoEntrance>
 
             <BentoEntrance index={2}>

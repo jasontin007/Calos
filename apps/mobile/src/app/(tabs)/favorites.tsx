@@ -188,6 +188,8 @@ export default function FavoritesScreen() {
         baseProteinG: item.baseProteinG,
         baseCarbsG: item.baseCarbsG,
         baseFatG: item.baseFatG,
+        baseSugarG: item.baseSugarG,
+        baseSodiumMg: item.baseSodiumMg,
         sortOrder: idx,
       }));
 

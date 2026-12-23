@@ -29,6 +29,8 @@ interface MealRow {
   total_protein_g: number;
   total_carbs_g: number;
   total_fat_g: number;
+  total_sugar_g: number | null;
+  total_sodium_mg: number | null;
   ai_confidence: string | null;
   is_favorite: number;
   created_at: string;
@@ -46,6 +48,8 @@ interface MealItemRow {
   base_protein_g: number;
   base_carbs_g: number;
   base_fat_g: number;
+  base_sugar_g: number | null;
+  base_sodium_mg: number | null;
   sort_order: number;
 }
 
@@ -53,6 +57,16 @@ export interface DailyNutritionSummary extends DailyCalorieSummary {
   totalProteinG: number;
   totalCarbsG: number;
   totalFatG: number;
+  /**
+   * Sum over meals whose sugar/sodium is known (from a label); null when
+   * no meal that day carries the nutrient. Unknown meals are never
+   * counted as 0 — compare the known counts against mealCount to tell
+   * a complete total from a partial (known-only) one.
+   */
+  totalSugarG: number | null;
+  totalSodiumMg: number | null;
+  sugarKnownMealCount: number;
+  sodiumKnownMealCount: number;
 }
 
 function mapMealItemRow(row: MealItemRow): MealItem {
@@ -70,6 +84,14 @@ function mapMealItemRow(row: MealItemRow): MealItem {
     baseProteinG: Number(row.base_protein_g),
     baseCarbsG: Number(row.base_carbs_g),
     baseFatG: Number(row.base_fat_g),
+    baseSugarG:
+      row.base_sugar_g !== null && row.base_sugar_g !== undefined
+        ? Number(row.base_sugar_g)
+        : null,
+    baseSodiumMg:
+      row.base_sodium_mg !== null && row.base_sodium_mg !== undefined
+        ? Number(row.base_sodium_mg)
+        : null,
     sortOrder: Number(row.sort_order),
   });
 }
@@ -88,6 +110,14 @@ function mapMealRow(row: MealRow, items: MealItem[]): Meal {
     totalProteinG: Number(row.total_protein_g),
     totalCarbsG: Number(row.total_carbs_g),
     totalFatG: Number(row.total_fat_g),
+    totalSugarG:
+      row.total_sugar_g !== null && row.total_sugar_g !== undefined
+        ? Number(row.total_sugar_g)
+        : null,
+    totalSodiumMg:
+      row.total_sodium_mg !== null && row.total_sodium_mg !== undefined
+        ? Number(row.total_sodium_mg)
+        : null,
     aiConfidence: (row.ai_confidence as Confidence | null) ?? null,
     isFavorite: Boolean(row.is_favorite),
     createdAt: row.created_at,
@@ -112,6 +142,8 @@ function buildMealItems(
       baseProteinG: draft.baseProteinG,
       baseCarbsG: draft.baseCarbsG,
       baseFatG: draft.baseFatG,
+      baseSugarG: draft.baseSugarG ?? null,
+      baseSodiumMg: draft.baseSodiumMg ?? null,
       sortOrder: draft.sortOrder ?? index,
     })
   );
@@ -156,8 +188,9 @@ async function insertMealItems(
       `INSERT INTO meal_items (
         id, meal_id, name, portion_label, estimated_grams,
         quantity_multiplier, base_calories, base_protein_g, base_carbs_g, base_fat_g,
+        base_sugar_g, base_sodium_mg,
         sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         item.id,
         item.mealId,
@@ -169,6 +202,8 @@ async function insertMealItems(
         item.baseProteinG,
         item.baseCarbsG,
         item.baseFatG,
+        item.baseSugarG,
+        item.baseSodiumMg,
         item.sortOrder,
       ]
     );
@@ -198,6 +233,8 @@ export async function createMeal(
     totalProteinG: totals.totalProteinG,
     totalCarbsG: totals.totalCarbsG,
     totalFatG: totals.totalFatG,
+    totalSugarG: totals.totalSugarG,
+    totalSodiumMg: totals.totalSodiumMg,
     aiConfidence: input.aiConfidence ?? null,
     isFavorite: input.isFavorite ?? false,
     createdAt: now,
@@ -211,8 +248,9 @@ export async function createMeal(
         id, date_key, eaten_at, meal_type, source_type, title,
         user_note, photo_local_uri,
         total_calories, total_protein_g, total_carbs_g, total_fat_g,
+        total_sugar_g, total_sodium_mg,
         ai_confidence, is_favorite, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         meal.id,
         meal.dateKey,
@@ -226,6 +264,8 @@ export async function createMeal(
         meal.totalProteinG,
         meal.totalCarbsG,
         meal.totalFatG,
+        meal.totalSugarG,
+        meal.totalSodiumMg,
         meal.aiConfidence,
         meal.isFavorite ? 1 : 0,
         meal.createdAt,
@@ -284,6 +324,8 @@ export async function updateMeal(
       totalProteinG: totals.totalProteinG,
       totalCarbsG: totals.totalCarbsG,
       totalFatG: totals.totalFatG,
+      totalSugarG: totals.totalSugarG,
+      totalSodiumMg: totals.totalSodiumMg,
       aiConfidence: (existingRow.ai_confidence as Confidence | null) ?? null,
       isFavorite:
         input.isFavorite !== undefined
@@ -306,6 +348,8 @@ export async function updateMeal(
         total_protein_g = ?,
         total_carbs_g = ?,
         total_fat_g = ?,
+        total_sugar_g = ?,
+        total_sodium_mg = ?,
         is_favorite = ?,
         updated_at = ?
       WHERE id = ?;`,
@@ -320,6 +364,8 @@ export async function updateMeal(
         updatedMeal.totalProteinG,
         updatedMeal.totalCarbsG,
         updatedMeal.totalFatG,
+        updatedMeal.totalSugarG,
+        updatedMeal.totalSodiumMg,
         updatedMeal.isFavorite ? 1 : 0,
         updatedMeal.updatedAt,
         updatedMeal.id,
@@ -447,6 +493,10 @@ export async function getDailySummaries(
     total_protein_g: number;
     total_carbs_g: number;
     total_fat_g: number;
+    total_sugar_g: number | null;
+    total_sodium_mg: number | null;
+    sugar_known_count: number;
+    sodium_known_count: number;
     meal_count: number;
   }>(
     `SELECT
@@ -455,6 +505,10 @@ export async function getDailySummaries(
       SUM(total_protein_g) AS total_protein_g,
       SUM(total_carbs_g) AS total_carbs_g,
       SUM(total_fat_g) AS total_fat_g,
+      SUM(total_sugar_g) AS total_sugar_g,
+      SUM(total_sodium_mg) AS total_sodium_mg,
+      COUNT(total_sugar_g) AS sugar_known_count,
+      COUNT(total_sodium_mg) AS sodium_known_count,
       COUNT(*) AS meal_count
     FROM meals
     ${where}
@@ -469,6 +523,17 @@ export async function getDailySummaries(
     totalProteinG: Number(r.total_protein_g ?? 0),
     totalCarbsG: Number(r.total_carbs_g ?? 0),
     totalFatG: Number(r.total_fat_g ?? 0),
+    // SQL SUM ignores NULLs and yields NULL when every meal is unknown.
+    totalSugarG:
+      r.total_sugar_g !== null && r.total_sugar_g !== undefined
+        ? Math.round(Number(r.total_sugar_g) * 10) / 10
+        : null,
+    totalSodiumMg:
+      r.total_sodium_mg !== null && r.total_sodium_mg !== undefined
+        ? Math.round(Number(r.total_sodium_mg))
+        : null,
+    sugarKnownMealCount: Number(r.sugar_known_count ?? 0),
+    sodiumKnownMealCount: Number(r.sodium_known_count ?? 0),
     mealCount: Number(r.meal_count ?? 0),
   }));
 }

@@ -31,6 +31,8 @@ describe('meal-math calculations', () => {
       proteinG: 12.2,
       carbsG: 20.9,
       fatG: 3.7,
+      sugarG: null,
+      sodiumMg: null,
       estimatedGrams: 92.5,
     });
 
@@ -40,6 +42,8 @@ describe('meal-math calculations', () => {
       proteinG: 24.3,
       carbsG: 41.7,
       fatG: 7.4,
+      sugarG: null,
+      sodiumMg: null,
       estimatedGrams: 185,
     });
 
@@ -49,6 +53,8 @@ describe('meal-math calculations', () => {
       proteinG: 36.5,
       carbsG: 62.6,
       fatG: 11.1,
+      sugarG: null,
+      sodiumMg: null,
       estimatedGrams: 277.5,
     });
 
@@ -113,6 +119,8 @@ describe('meal-math calculations', () => {
       totalProteinG: 33.3,
       totalCarbsG: 45.5,
       totalFatG: 24.5,
+      totalSugarG: null,
+      totalSodiumMg: null,
     });
 
     expect(computeMealTotals([])).toEqual({
@@ -120,6 +128,8 @@ describe('meal-math calculations', () => {
       totalProteinG: 0,
       totalCarbsG: 0,
       totalFatG: 0,
+      totalSugarG: null,
+      totalSodiumMg: null,
     });
   });
 
@@ -140,6 +150,8 @@ describe('meal-math calculations', () => {
           proteinG: 28.44,
           carbsG: 4.12,
           fatG: 20.34,
+          sugarG: null,
+          sodiumMg: null,
         },
         {
           name: 'Steamed Rice',
@@ -149,12 +161,16 @@ describe('meal-math calculations', () => {
           proteinG: 5.22,
           carbsG: 57.14,
           fatG: 0.52,
+          sugarG: null,
+          sodiumMg: null,
         },
       ],
       totalCalories: 9999, // intentionally wrong model sum
       totalProteinG: 0,
       totalCarbsG: 0,
       totalFatG: 0,
+      totalSugarG: null,
+      totalSodiumMg: null,
     };
 
     const recomputedOk = recomputeAnalysisTotals(okRaw);
@@ -181,12 +197,16 @@ describe('meal-math calculations', () => {
           proteinG: 0,
           carbsG: 0,
           fatG: 0,
+          sugarG: null,
+          sodiumMg: null,
         },
       ],
       totalCalories: 500,
       totalProteinG: 0,
       totalCarbsG: 0,
       totalFatG: 0,
+      totalSugarG: null,
+      totalSodiumMg: null,
       notes: 'No food detected.',
     };
 
@@ -210,6 +230,8 @@ describe('meal-math calculations', () => {
       totalProteinG: 0,
       totalCarbsG: 0,
       totalFatG: 0,
+      totalSugarG: null,
+      totalSodiumMg: null,
     };
     expect(recomputeAnalysisTotals(unclearRaw).mealTitle).toBe('Unclear image');
   });
@@ -227,6 +249,8 @@ describe('meal-math calculations', () => {
           proteinG: 8,
           carbsG: 12,
           fatG: 7,
+          sugarG: null,
+          sodiumMg: null,
         },
       ],
       () => `item-${++counter}`
@@ -244,6 +268,8 @@ describe('meal-math calculations', () => {
         baseProteinG: 8,
         baseCarbsG: 12,
         baseFatG: 7,
+        baseSugarG: null,
+        baseSodiumMg: null,
         sortOrder: 0,
       },
     ]);

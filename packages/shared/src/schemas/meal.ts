@@ -24,6 +24,10 @@ export const MealItemSchema = z.object({
   baseProteinG: z.number().finite().nonnegative(),
   baseCarbsG: z.number().finite().nonnegative(),
   baseFatG: z.number().finite().nonnegative(),
+  // Transcribed from a nutrition label when known; null = unknown
+  // (older records / backups without the field parse as null, not 0).
+  baseSugarG: z.number().finite().nonnegative().nullable().default(null),
+  baseSodiumMg: z.number().finite().nonnegative().nullable().default(null),
   sortOrder: z.number().int().nonnegative(),
 });
 export type MealItem = z.infer<typeof MealItemSchema>;
@@ -41,6 +45,9 @@ export const MealSchema = z.object({
   totalProteinG: z.number().finite().nonnegative(),
   totalCarbsG: z.number().finite().nonnegative(),
   totalFatG: z.number().finite().nonnegative(),
+  // Sum of known item values; null when no item carries sugar/sodium.
+  totalSugarG: z.number().finite().nonnegative().nullable().default(null),
+  totalSodiumMg: z.number().finite().nonnegative().nullable().default(null),
   aiConfidence: ConfidenceSchema.nullable(),
   isFavorite: z.boolean(),
   createdAt: z.string().min(1),
@@ -59,6 +66,9 @@ export const MealItemDraftSchema = z.object({
   baseProteinG: z.number().finite().nonnegative(),
   baseCarbsG: z.number().finite().nonnegative(),
   baseFatG: z.number().finite().nonnegative(),
+  // Optional on input (manual items omit them); repositories store null.
+  baseSugarG: z.number().finite().nonnegative().nullable().optional(),
+  baseSodiumMg: z.number().finite().nonnegative().nullable().optional(),
   sortOrder: z.number().int().nonnegative().optional(),
 });
 export type MealItemDraft = z.infer<typeof MealItemDraftSchema>;

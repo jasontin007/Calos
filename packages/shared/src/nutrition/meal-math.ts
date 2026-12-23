@@ -6,6 +6,9 @@ export interface ScalableMealItem {
   baseProteinG: number;
   baseCarbsG: number;
   baseFatG: number;
+  /** Null/undefined = unknown (not on a label); never counted as 0. */
+  baseSugarG?: number | null;
+  baseSodiumMg?: number | null;
   estimatedGrams?: number | null;
   quantityMultiplier: number;
 }
@@ -15,6 +18,8 @@ export interface ScaledItemValues {
   proteinG: number;
   carbsG: number;
   fatG: number;
+  sugarG: number | null;
+  sodiumMg: number | null;
   estimatedGrams: number | null;
 }
 
@@ -23,6 +28,9 @@ export interface MealTotals {
   totalProteinG: number;
   totalCarbsG: number;
   totalFatG: number;
+  /** Sum of known item values; null when no item carries the nutrient. */
+  totalSugarG: number | null;
+  totalSodiumMg: number | null;
 }
 
 export function round1(n: number): number {
@@ -37,6 +45,14 @@ export function computeScaledItemValues(item: ScalableMealItem): ScaledItemValue
     proteinG: round1(item.baseProteinG * mult),
     carbsG: round1(item.baseCarbsG * mult),
     fatG: round1(item.baseFatG * mult),
+    sugarG:
+      item.baseSugarG !== null && item.baseSugarG !== undefined
+        ? round1(item.baseSugarG * mult)
+        : null,
+    sodiumMg:
+      item.baseSodiumMg !== null && item.baseSodiumMg !== undefined
+        ? Math.round(item.baseSodiumMg * mult)
+        : null,
     estimatedGrams:
       item.estimatedGrams !== null && item.estimatedGrams !== undefined
         ? round1(item.estimatedGrams * mult)
@@ -48,7 +64,13 @@ export function computeMealTotals(
   items: ReadonlyArray<
     Pick<
       ScalableMealItem,
-      'baseCalories' | 'baseProteinG' | 'baseCarbsG' | 'baseFatG' | 'quantityMultiplier'
+      | 'baseCalories'
+      | 'baseProteinG'
+      | 'baseCarbsG'
+      | 'baseFatG'
+      | 'baseSugarG'
+      | 'baseSodiumMg'
+      | 'quantityMultiplier'
     >
   >
 ): MealTotals {
@@ -56,6 +78,8 @@ export function computeMealTotals(
   let proteinG = 0;
   let carbsG = 0;
   let fatG = 0;
+  let sugarG: number | null = null;
+  let sodiumMg: number | null = null;
 
   for (const item of items) {
     const mult = item.quantityMultiplier;
@@ -63,6 +87,12 @@ export function computeMealTotals(
     proteinG += item.baseProteinG * mult;
     carbsG += item.baseCarbsG * mult;
     fatG += item.baseFatG * mult;
+    if (item.baseSugarG !== null && item.baseSugarG !== undefined) {
+      sugarG = (sugarG ?? 0) + item.baseSugarG * mult;
+    }
+    if (item.baseSodiumMg !== null && item.baseSodiumMg !== undefined) {
+      sodiumMg = (sodiumMg ?? 0) + item.baseSodiumMg * mult;
+    }
   }
 
   return {
@@ -70,6 +100,8 @@ export function computeMealTotals(
     totalProteinG: round1(proteinG),
     totalCarbsG: round1(carbsG),
     totalFatG: round1(fatG),
+    totalSugarG: sugarG === null ? null : round1(sugarG),
+    totalSodiumMg: sodiumMg === null ? null : Math.round(sodiumMg),
   };
 }
 
@@ -87,6 +119,8 @@ export function recomputeAnalysisTotals(
       totalProteinG: 0,
       totalCarbsG: 0,
       totalFatG: 0,
+      totalSugarG: null,
+      totalSodiumMg: null,
     };
   }
 
@@ -101,12 +135,20 @@ export function recomputeAnalysisTotals(
   let totalProteinG = 0;
   let totalCarbsG = 0;
   let totalFatG = 0;
+  let totalSugarG: number | null = null;
+  let totalSodiumMg: number | null = null;
 
   for (const item of response.items) {
     totalCalories += item.calories;
     totalProteinG += item.proteinG;
     totalCarbsG += item.carbsG;
     totalFatG += item.fatG;
+    if (item.sugarG !== null && item.sugarG !== undefined) {
+      totalSugarG = (totalSugarG ?? 0) + item.sugarG;
+    }
+    if (item.sodiumMg !== null && item.sodiumMg !== undefined) {
+      totalSodiumMg = (totalSodiumMg ?? 0) + item.sodiumMg;
+    }
   }
 
   return {
@@ -116,6 +158,8 @@ export function recomputeAnalysisTotals(
     totalProteinG: round1(totalProteinG),
     totalCarbsG: round1(totalCarbsG),
     totalFatG: round1(totalFatG),
+    totalSugarG: totalSugarG === null ? null : round1(totalSugarG),
+    totalSodiumMg: totalSodiumMg === null ? null : Math.round(totalSodiumMg),
   };
 }
 
@@ -135,6 +179,8 @@ export function analyzedItemsToMealItems(
     baseProteinG: item.proteinG,
     baseCarbsG: item.carbsG,
     baseFatG: item.fatG,
+    baseSugarG: item.sugarG ?? null,
+    baseSodiumMg: item.sodiumMg ?? null,
     sortOrder: index,
   }));
 }

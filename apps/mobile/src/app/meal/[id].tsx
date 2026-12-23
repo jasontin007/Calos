@@ -281,6 +281,8 @@ export default function MealDetailScreen() {
               baseProteinG: it.baseProteinG,
               baseCarbsG: it.baseCarbsG,
               baseFatG: it.baseFatG,
+              baseSugarG: it.baseSugarG,
+              baseSodiumMg: it.baseSodiumMg,
               sortOrder: it.sortOrder,
             }));
           setItems(loadedItems);
@@ -459,12 +461,16 @@ export default function MealDetailScreen() {
             proteinG: scaled.proteinG,
             carbsG: scaled.carbsG,
             fatG: scaled.fatG,
+            sugarG: scaled.sugarG,
+            sodiumMg: scaled.sodiumMg,
           };
         }),
         totalCalories: totals.totalCalories,
         totalProteinG: totals.totalProteinG,
         totalCarbsG: totals.totalCarbsG,
         totalFatG: totals.totalFatG,
+        totalSugarG: totals.totalSugarG,
+        totalSodiumMg: totals.totalSodiumMg,
       };
 
       const imageBase64 = meal.photoLocalUri
@@ -503,6 +509,8 @@ export default function MealDetailScreen() {
           baseProteinG: it.proteinG,
           baseCarbsG: it.carbsG,
           baseFatG: it.fatG,
+          baseSugarG: it.sugarG,
+          baseSodiumMg: it.sodiumMg,
           sortOrder: idx,
         }))
       );
@@ -973,6 +981,31 @@ export default function MealDetailScreen() {
                       </View>
                     ))}
                   </View>
+
+                  {(totals.totalSugarG !== null ||
+                    totals.totalSodiumMg !== null) && (
+                    <Text
+                      style={[
+                        styles.heroSource,
+                        {
+                          color: thumbValid
+                            ? 'rgba(255,255,255,0.85)'
+                            : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {[
+                        totals.totalSugarG !== null
+                          ? `${t('common.sugar')} ${totals.totalSugarG}g`
+                          : null,
+                        totals.totalSodiumMg !== null
+                          ? `${t('common.sodium')} ${totals.totalSodiumMg}mg`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  )}
 
                   <Text
                     style={[

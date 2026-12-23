@@ -2,12 +2,15 @@ import {
   ApiErrorResponseSchema,
   FoodAnalysisResponseSchema,
   HealthResponseSchema,
+  LabelAnalysisResponseSchema,
   QuotaResponseSchema,
+  type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
   type AnalyzeTextRequest,
   type FoodAnalysisResponse,
   type HealthResponse,
+  type LabelAnalysisResponse,
   type MealSourceType,
   type QuotaResponse,
   type SourceKind,
@@ -236,6 +239,18 @@ export async function analyzePhoto(
     '/api/v1/analyze/photo',
     { method: 'POST', body: payload },
     (data) => FoodAnalysisResponseSchema.parse(data)
+  );
+}
+
+export async function analyzeLabel(
+  config: ApiClientConfig,
+  payload: AnalyzeLabelRequest
+): Promise<LabelAnalysisResponse> {
+  return requestJson(
+    config,
+    '/api/v1/analyze/label',
+    { method: 'POST', body: payload },
+    (data) => LabelAnalysisResponseSchema.parse(data)
   );
 }
 

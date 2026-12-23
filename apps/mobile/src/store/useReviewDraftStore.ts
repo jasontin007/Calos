@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   Confidence,
   ImageMimeType,
+  LabelAnalysisResponse,
   MealCategory,
   MealItemDraft,
   MealSourceType,
@@ -18,6 +19,8 @@ export interface ReviewDraftData {
   aiConfidence: Confidence | null;
   aiCategory: MealCategory;
   aiAssumption: string | null;
+  /** Transcribed nutrition label when sourceType is photo_label. */
+  label: LabelAnalysisResponse | null;
   userNote: string | null;
   tempPhotoUri: string | null;
   aiImageBase64: string | null;
@@ -28,11 +31,12 @@ export interface ReviewDraftData {
 
 export type ReviewDraftInput = Omit<
   ReviewDraftData,
-  'existingPhotoRelativeUri' | 'aiCategory' | 'aiAssumption'
+  'existingPhotoRelativeUri' | 'aiCategory' | 'aiAssumption' | 'label'
 > & {
   existingPhotoRelativeUri?: string | null;
   aiCategory?: MealCategory;
   aiAssumption?: string | null;
+  label?: LabelAnalysisResponse | null;
 };
 
 export interface ReviewDraftState extends ReviewDraftData {
@@ -82,6 +86,7 @@ function createInitialDraft(): ReviewDraftData {
     aiConfidence: null,
     aiCategory: 'other',
     aiAssumption: null,
+    label: null,
     userNote: null,
     tempPhotoUri: null,
     aiImageBase64: null,
@@ -100,6 +105,7 @@ export const useReviewDraftStore = create<ReviewDraftState>((set) => ({
       ...draft,
       aiCategory: draft.aiCategory ?? 'other',
       aiAssumption: draft.aiAssumption ?? null,
+      label: draft.label ?? null,
       existingPhotoRelativeUri: draft.existingPhotoRelativeUri ?? null,
       hasDraft: true,
     });

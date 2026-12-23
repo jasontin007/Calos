@@ -2,10 +2,12 @@ import {
   recomputeAnalysisTotals,
   round1,
   type AnalyzedFoodItem,
+  type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
   type AnalyzeTextRequest,
   type FoodAnalysisResponse,
+  type LabelAnalysisResponse,
   type Locale,
 } from '@calos/shared';
 
@@ -27,6 +29,8 @@ function buildNotFoodResponse(locale: Locale): FoodAnalysisResponse {
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes:
       locale === 'zh-TW'
         ? '這張圖片似乎不包含食物、飲料或營養標示，請改拍餐點或使用文字輸入。'
@@ -53,12 +57,16 @@ function buildLabelResponse(locale: Locale): FoodAnalysisResponse {
         proteinG: 14.4,
         carbsG: 10.8,
         fatG: 7.2,
+        sugarG: 1.6,
+        sodiumMg: 160,
       },
     ],
     totalCalories: 0,
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: isZh
       ? 'Mock 模式：依包裝營養標示每份 400ml 換算整瓶數值。'
       : 'Mock mode: Transcribed from packaged nutrition facts label (400ml bottle).',
@@ -84,6 +92,8 @@ function buildLatteResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
         proteinG: 9.5,
         carbsG: 18.5,
         fatG: 9.0,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: isZh ? '法式奶油可頌' : 'Butter Croissant',
@@ -93,12 +103,16 @@ function buildLatteResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
         proteinG: 5.5,
         carbsG: 28.0,
         fatG: 14.5,
+        sugarG: null,
+        sodiumMg: null,
       },
     ],
     totalCalories: 0,
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: isZh
       ? 'Mock 模式：已估算全脂牛奶拿鐵與烘焙可頌的熱量與巨量營養素。'
       : 'Mock mode: Estimated calories and macros for iced whole-milk latte and croissant.',
@@ -127,12 +141,16 @@ function buildTeaDrinkResponse(
         proteinG: 0,
         carbsG: 40.0,
         fatG: 0,
+        sugarG: null,
+        sodiumMg: null,
       },
     ],
     totalCalories: 0,
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: isZh
       ? 'Mock 模式：以正常糖手搖飲基準估算，可依微糖或無糖備註自動調整。'
       : 'Mock mode: Estimated at regular sugar level; adjusts with less-sugar or unsweetened notes.',
@@ -158,6 +176,8 @@ function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
         proteinG: 26.0,
         carbsG: 4.5,
         fatG: 24.0,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: isZh ? '白飯' : 'Steamed White Rice',
@@ -167,6 +187,8 @@ function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
         proteinG: 5.0,
         carbsG: 57.0,
         fatG: 0.6,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: isZh ? '炒青菜與配菜' : 'Stir-fried Seasonal Greens & Sides',
@@ -176,6 +198,8 @@ function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
         proteinG: 4.5,
         carbsG: 10.5,
         fatG: 8.5,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: isZh ? '滷蛋' : 'Braised Tea Egg',
@@ -185,12 +209,16 @@ function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
         proteinG: 6.5,
         carbsG: 1.0,
         fatG: 5.3,
+        sugarG: null,
+        sodiumMg: null,
       },
     ],
     totalCalories: 0,
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: isZh
       ? 'Mock 模式：依常見台式便當份量與烹調用油進行估算。'
       : 'Mock mode: Estimated using standard Taiwanese bento portions and cooking oil.',
@@ -216,6 +244,8 @@ function buildSaladBowlResponse(locale: Locale, sourceKind: 'photo_food' | 'text
         proteinG: 36.0,
         carbsG: 0,
         fatG: 4.5,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: isZh ? '熟藜麥與綜合生菜' : 'Cooked Quinoa & Mixed Greens',
@@ -225,6 +255,8 @@ function buildSaladBowlResponse(locale: Locale, sourceKind: 'photo_food' | 'text
         proteinG: 5.5,
         carbsG: 26.0,
         fatG: 2.8,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: isZh ? '胡麻沙拉醬' : 'Roasted Sesame Dressing',
@@ -234,12 +266,16 @@ function buildSaladBowlResponse(locale: Locale, sourceKind: 'photo_food' | 'text
         proteinG: 0.8,
         carbsG: 3.2,
         fatG: 7.6,
+        sugarG: null,
+        sodiumMg: null,
       },
     ],
     totalCalories: 0,
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: isZh
       ? 'Mock 模式：已計入沙拉醬熱量估算。'
       : 'Mock mode: Includes estimated dressing calories and macros.',
@@ -259,6 +295,8 @@ function scaleItem(item: AnalyzedFoodItem, factor: number, labelSuffix?: string)
     proteinG: round1(item.proteinG * factor),
     carbsG: round1(item.carbsG * factor),
     fatG: round1(item.fatG * factor),
+    sugarG: item.sugarG === null ? null : round1(item.sugarG * factor),
+    sodiumMg: item.sodiumMg === null ? null : Math.round(item.sodiumMg * factor),
   };
 }
 
@@ -348,6 +386,10 @@ export function applyPortionAndPrepModifiers(
           ...item,
           name: isZh ? `${item.name}（${sugarTag}）` : `${item.name} (${sugarTag})`,
           carbsG: reducedCarbs,
+          sugarG:
+            item.sugarG === null
+              ? null
+              : Math.max(0, round1(item.sugarG - carbDelta)),
           calories: Math.max(0, round1(item.calories - carbDelta * 4)),
         };
       }
@@ -381,6 +423,8 @@ export function applyPortionAndPrepModifiers(
           proteinG: 0,
           carbsG: 0,
           fatG: 0,
+          sugarG: item.sugarG === null ? null : 0,
+          sodiumMg: item.sodiumMg === null ? null : 0,
         }));
       }
       appliedNotes.push(isZh ? '已扣除白飯（不吃飯）' : 'omitted rice');
@@ -540,12 +584,16 @@ export async function mockAnalyzeText(
           proteinG: 24.0,
           carbsG: 54.0,
           fatG: 18.0,
+          sugarG: null,
+          sodiumMg: null,
         },
       ],
       totalCalories: 0,
       totalProteinG: 0,
       totalCarbsG: 0,
       totalFatG: 0,
+      totalSugarG: null,
+      totalSodiumMg: null,
       notes: isZh
         ? 'Mock 模式：依文字描述產生估算餐點營養成分。'
         : 'Mock mode: Estimated nutrition values from text description.',
@@ -565,4 +613,67 @@ export async function mockRefineMeal(
     fallbackScaleOnNoMatch: true,
     rawInstruction: req.instruction,
   });
+}
+
+/**
+ * Mock label transcription: a per-100g biscuit label with net content,
+ * so portion conversion (quarter/half/whole pack) can be exercised
+ * offline. A note containing "unclear" / "模糊" returns the unclear
+ * shape (all numbers null) for testing the retake flow.
+ */
+export async function mockAnalyzeLabel(
+  req: AnalyzeLabelRequest,
+  delayMs: number
+): Promise<LabelAnalysisResponse> {
+  await sleep(delayMs);
+  const isZh = req.locale === 'zh-TW';
+  const hint = (req.note ?? '').toLowerCase();
+
+  if (hint.includes('unclear') || hint.includes('模糊') || hint.includes('唔清')) {
+    return {
+      status: 'unclear',
+      sourceKind: 'photo_label',
+      productName: null,
+      basis: null,
+      servingSize: null,
+      servingUnit: null,
+      servingsPerPackage: null,
+      netContent: null,
+      netContentUnit: null,
+      calories: null,
+      proteinG: null,
+      carbsG: null,
+      sugarG: null,
+      fatG: null,
+      sodiumMg: null,
+      suggestedMealType: 'snack',
+      confidence: 'low',
+      notes: isZh
+        ? 'Mock 模式：標籤模糊，無法清晰讀取數值，請靠近對焦後重拍，或改用文字輸入。'
+        : 'Mock mode: label too blurry to read. Please retake a closer photo or enter the food as text.',
+    };
+  }
+
+  return {
+    status: 'ok',
+    sourceKind: 'photo_label',
+    productName: isZh ? '燕麥餅乾' : 'Oat Biscuits',
+    basis: 'per_100g',
+    servingSize: null,
+    servingUnit: null,
+    servingsPerPackage: null,
+    netContent: 200,
+    netContentUnit: 'g',
+    calories: 450,
+    proteinG: 6,
+    carbsG: 65,
+    sugarG: 18,
+    fatG: 18,
+    sodiumMg: 320,
+    suggestedMealType: 'snack',
+    confidence: 'high',
+    notes: isZh
+      ? 'Mock 模式：依包裝營養標籤每 100 克抄錄，淨含量 200 克。'
+      : 'Mock mode: transcribed per 100g from the package label; net content 200g.',
+  };
 }

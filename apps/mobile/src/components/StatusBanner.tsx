@@ -19,6 +19,7 @@ import { GlassCard } from './GlassCard';
 export type StatusBannerKind =
   | 'not_food'
   | 'unclear'
+  | 'label_unclear'
   | 'offline'
   | 'timeout'
   | 'quota_exceeded'
@@ -42,7 +43,8 @@ export function StatusBanner({
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
 
-  const isWarning = kind === 'unclear' || kind === 'rate_limited';
+  const isWarning =
+    kind === 'unclear' || kind === 'label_unclear' || kind === 'rate_limited';
   const glassTint = isWarning
     ? isDark
       ? 'rgba(251, 191, 36, 0.14)'
@@ -62,6 +64,10 @@ export function StatusBanner({
       break;
     case 'unclear':
       messageKey = 'capture.errors.unclear';
+      IconComponent = AlertTriangle;
+      break;
+    case 'label_unclear':
+      messageKey = 'capture.errors.labelUnclear';
       IconComponent = AlertTriangle;
       break;
     case 'offline':

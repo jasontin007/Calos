@@ -645,6 +645,10 @@ export function FoodItemRow({
       item.portionLabel.trim(),
       massLabel,
       `${t('common.proteinShort')} ${scaled.proteinG}g ${t('common.carbsShort')} ${scaled.carbsG}g ${t('common.fatShort')} ${scaled.fatG}g`,
+      scaled.sugarG !== null ? `${t('common.sugar')} ${scaled.sugarG}g` : null,
+      scaled.sodiumMg !== null
+        ? `${t('common.sodium')} ${scaled.sodiumMg}mg`
+        : null,
     ].filter((part): part is string => Boolean(part && part.length > 0));
     return (
       <View>

@@ -1,18 +1,25 @@
 import {
+  type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
   type AnalyzeTextRequest,
   type FoodAnalysisResponse,
+  type LabelAnalysisResponse,
   type Locale,
   type SourceKind,
 } from '@calos/shared';
 import { ApiError } from '../types.js';
 import { GEMINI_TIMEOUT_MS, stripBase64DataUrl } from './gemini.js';
-import { normalizeAnalysisResponse } from './normalize-analysis.js';
 import {
+  normalizeAnalysisResponse,
+  normalizeLabelResponse,
+} from './normalize-analysis.js';
+import {
+  buildLabelUserPrompt,
   buildPhotoUserPrompt,
   buildRefineUserPrompt,
   buildTextUserPrompt,
+  getLabelSystemInstruction,
   getPhotoSystemInstruction,
   getRefineSystemInstruction,
   getTextSystemInstruction,
@@ -26,6 +33,8 @@ const JSON_CONTRACT_INSTRUCTION = [
   '  "mealTitle": string,',
   '  "suggestedMealType": "breakfast" | "lunch" | "dinner" | "snack",',
   '  "confidence": "high" | "medium" | "low",',
+  '  "category": "drink" | "rice_noodle" | "two_dish" | "soup_noodle" | "dim_sum" | "packaged" | "other",',
+  '  "assumption": string,',
   '  "items": [',
   '    {',
   '      "name": string,',
@@ -34,12 +43,40 @@ const JSON_CONTRACT_INSTRUCTION = [
   '      "calories": number,',
   '      "proteinG": number,',
   '      "carbsG": number,',
-  '      "fatG": number',
+  '      "fatG": number,',
+  '      "sugarG": number | null,',
+  '      "sodiumMg": number | null',
   '    }',
   '  ],',
   '  "notes": string (optional)',
   '}',
   'IMPORTANT: Whenever "status" is "ok", "items" MUST contain at least 1 item (even for a single packaged nutrition label, represent it as 1 item inside "items"). All numeric fields MUST be JSON numbers (not strings).',
+].join('\n');
+
+const LABEL_JSON_CONTRACT_INSTRUCTION = [
+  'Return ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:',
+  '{',
+  '  "status": "ok" | "unclear",',
+  '  "sourceKind": "photo_label",',
+  '  "productName": string | null,',
+  '  "basis": "per_100g" | "per_100ml" | "per_serving" | null,',
+  '  "servingSize": number | null,',
+  '  "servingUnit": "g" | "ml" | null,',
+  '  "servingsPerPackage": number | null,',
+  '  "netContent": number | null,',
+  '  "netContentUnit": "g" | "ml" | null,',
+  '  "calories": number | null,',
+  '  "energyKj": number | null,',
+  '  "proteinG": number | null,',
+  '  "carbsG": number | null,',
+  '  "sugarG": number | null,',
+  '  "fatG": number | null,',
+  '  "sodiumMg": number | null,',
+  '  "suggestedMealType": "breakfast" | "lunch" | "dinner" | "snack",',
+  '  "confidence": "high" | "medium" | "low",',
+  '  "notes": string (optional)',
+  '}',
+  'Transcribe only numbers printed on the label. Every value you cannot read MUST be null; if the basis or energy cannot be read, status MUST be "unclear" with all numeric fields null. All numeric fields MUST be JSON numbers or null (not strings).',
 ].join('\n');
 
 export interface OpenAICompatibleParams {
@@ -237,13 +274,15 @@ function isResponseFormatUnsupportedError(status: number, bodyText: string): boo
   return lower.includes('response_format') || lower.includes('json_object');
 }
 
-async function runChatCompletion(params: {
+async function runChatCompletion<T>(params: {
   config: OpenAICompatibleParams;
   locale: Locale;
   defaultSourceKind: SourceKind;
   systemInstruction: string;
   userContent: string | OpenAIMessageContentPart[];
-}): Promise<FoodAnalysisResponse> {
+  jsonContract?: string;
+  normalize?: (raw: unknown) => T;
+}): Promise<T> {
   const fetchImpl = params.config.fetchFn ?? globalThis.fetch;
   const timeoutMs = params.config.timeoutMs ?? GEMINI_TIMEOUT_MS;
   const endpoint = `${params.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -259,7 +298,7 @@ async function runChatCompletion(params: {
     headers['X-Title'] = 'Calos';
   }
 
-  const systemPrompt = `${params.systemInstruction}\n\n${JSON_CONTRACT_INSTRUCTION}`;
+  const systemPrompt = `${params.systemInstruction}\n\n${params.jsonContract ?? JSON_CONTRACT_INSTRUCTION}`;
   const messages = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: params.userContent },
@@ -339,10 +378,13 @@ async function runChatCompletion(params: {
       throw new ApiError(502, 'UPSTREAM_ERROR', 'AI model returned invalid JSON output');
     }
 
+    if (params.normalize) {
+      return params.normalize(parsedPayload);
+    }
     return normalizeAnalysisResponse(parsedPayload, {
       locale: params.locale,
       defaultSourceKind: params.defaultSourceKind,
-    });
+    }) as T;
   } catch (error) {
     if (error instanceof ApiError) {
       throw error;
@@ -364,7 +406,7 @@ export async function analyzeFoodPhotoWithOpenAICompatible(
   params: OpenAICompatibleParams & { request: AnalyzePhotoRequest }
 ): Promise<FoodAnalysisResponse> {
   const cleanBase64 = stripBase64DataUrl(params.request.imageBase64);
-  return runChatCompletion({
+  return runChatCompletion<FoodAnalysisResponse>({
     config: params,
     locale: params.request.locale,
     defaultSourceKind: 'photo_food',
@@ -390,7 +432,7 @@ export async function analyzeFoodPhotoWithOpenAICompatible(
 export async function analyzeFoodTextWithOpenAICompatible(
   params: OpenAICompatibleParams & { request: AnalyzeTextRequest }
 ): Promise<FoodAnalysisResponse> {
-  return runChatCompletion({
+  return runChatCompletion<FoodAnalysisResponse>({
     config: params,
     locale: params.request.locale,
     defaultSourceKind: 'text_ai',
@@ -424,11 +466,41 @@ export async function refineMealWithOpenAICompatible(
         ]
       : promptText;
 
-  return runChatCompletion({
+  return runChatCompletion<FoodAnalysisResponse>({
     config: params,
     locale: params.request.locale,
     defaultSourceKind: params.request.currentMeal.sourceKind,
     systemInstruction: getRefineSystemInstruction(params.request.locale),
     userContent,
+  });
+}
+
+export async function analyzeLabelPhotoWithOpenAICompatible(
+  params: OpenAICompatibleParams & { request: AnalyzeLabelRequest }
+): Promise<LabelAnalysisResponse> {
+  const cleanBase64 = stripBase64DataUrl(params.request.imageBase64);
+  return runChatCompletion<LabelAnalysisResponse>({
+    config: params,
+    locale: params.request.locale,
+    defaultSourceKind: 'photo_label',
+    systemInstruction: getLabelSystemInstruction(params.request.locale),
+    jsonContract: LABEL_JSON_CONTRACT_INSTRUCTION,
+    normalize: (raw) =>
+      normalizeLabelResponse(raw, { locale: params.request.locale }),
+    userContent: [
+      {
+        type: 'text',
+        text: buildLabelUserPrompt({
+          locale: params.request.locale,
+          note: params.request.note,
+        }),
+      },
+      {
+        type: 'image_url',
+        image_url: {
+          url: `data:${params.request.mimeType};base64,${cleanBase64}`,
+        },
+      },
+    ],
   });
 }

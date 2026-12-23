@@ -31,6 +31,8 @@ import {
 import {
   applyQuickChipDelta,
   computeMealTotals,
+  labelBasisAmount,
+  labelPackageAmount,
   computeQuickChipDelta,
   computeScaledItemValues,
   defaultQuickChipSelection,
@@ -47,6 +49,7 @@ import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../components/BentoEntrance';
 import { FoodItemRow } from '../components/FoodItemRow';
+import { LabelPortionSlider } from '../components/LabelPortionSlider';
 import { GlassCard } from '../components/GlassCard';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import { generateUuidV4 } from '../db/client';
@@ -59,6 +62,14 @@ import {
   saveQuickChipPreference,
   type QuickChipPrefs,
 } from '../services/quick-chips';
+import {
+  buildLabelItemDraft,
+  defaultLabelPortionValue,
+  labelPortionChips,
+  labelPortionMode,
+  labelSliderConfig,
+  snapLabelPortionValue,
+} from '../services/label-portion';
 import {
   hapticLight,
   hapticMedium,
@@ -229,6 +240,9 @@ export default function ReviewScreen() {
     defaultQuickChipSelection(draft.aiCategory, null)
   );
   const [chipPrefs, setChipPrefs] = useState<QuickChipPrefs>({});
+  const [labelPortionValue, setLabelPortionValue] = useState<number>(() =>
+    draft.label ? defaultLabelPortionValue(draft.label) : 1
+  );
   const [rememberedGroups, setRememberedGroups] = useState<string[]>([]);
   const chipTouchedRef = useRef(false);
 
@@ -268,6 +282,9 @@ export default function ReviewScreen() {
     setAiConfidence(draft.aiConfidence);
     setAiCategory(draft.aiCategory);
     setAiAssumption(draft.aiAssumption);
+    if (draft.label) {
+      setLabelPortionValue(defaultLabelPortionValue(draft.label));
+    }
     chipTouchedRef.current = false;
     setChipSelection(defaultQuickChipSelection(draft.aiCategory, null));
     setRememberedGroups([]);
@@ -282,6 +299,7 @@ export default function ReviewScreen() {
     draft.aiConfidence,
     draft.aiCategory,
     draft.aiAssumption,
+    draft.label,
   ]);
 
   // Load remembered Quick Chip preferences once per draft/category.
@@ -339,6 +357,8 @@ export default function ReviewScreen() {
       totalProteinG: adjusted.proteinG,
       totalCarbsG: adjusted.carbsG,
       totalFatG: adjusted.fatG,
+      totalSugarG: baseTotals.totalSugarG,
+      totalSodiumMg: baseTotals.totalSodiumMg,
     };
   }, [baseTotals, chipDelta]);
 
@@ -359,6 +379,28 @@ export default function ReviewScreen() {
     },
     [aiCategory, db]
   );
+  const handleLabelPortionChange = useCallback(
+    (rawValue: number) => {
+      if (!draft.label) {
+        return;
+      }
+      const value = snapLabelPortionValue(draft.label, rawValue);
+      setLabelPortionValue(value);
+      const built = buildLabelItemDraft(draft.label, value, locale);
+      if (!built) {
+        return;
+      }
+      setItems((prev) => {
+        const existing = prev[0];
+        const nextItem = existing
+          ? { ...built, id: existing.id, name: existing.name }
+          : built;
+        return [nextItem, ...prev.slice(1)];
+      });
+    },
+    [draft.label, locale]
+  );
+
   const targetTotalCalories = Math.round(totals.totalCalories);
   const [displayCalories, setDisplayCalories] = useState(targetTotalCalories);
   const displayCaloriesRef = useRef(targetTotalCalories);
@@ -492,12 +534,16 @@ export default function ReviewScreen() {
             proteinG: scaled.proteinG,
             carbsG: scaled.carbsG,
             fatG: scaled.fatG,
+            sugarG: scaled.sugarG,
+            sodiumMg: scaled.sodiumMg,
           };
         }),
         totalCalories: totals.totalCalories,
         totalProteinG: totals.totalProteinG,
         totalCarbsG: totals.totalCarbsG,
         totalFatG: totals.totalFatG,
+        totalSugarG: totals.totalSugarG,
+        totalSodiumMg: totals.totalSodiumMg,
       };
 
       const refined = await analyzeRefine(
@@ -542,6 +588,8 @@ export default function ReviewScreen() {
           baseProteinG: it.proteinG,
           baseCarbsG: it.carbsG,
           baseFatG: it.fatG,
+          baseSugarG: it.sugarG,
+          baseSodiumMg: it.sodiumMg,
           sortOrder: idx,
         }))
       );
@@ -862,7 +910,16 @@ export default function ReviewScreen() {
                     {t('common.kcal')}
                   </Text>
                 </View>
-                {aiAssumption ? (
+                {draft.label ? (
+                  <Text
+                    style={[
+                      styles.assumptionText,
+                      { color: colors.brandPrimary },
+                    ]}
+                  >
+                    {t('review.label.convertedNote')}
+                  </Text>
+                ) : aiAssumption ? (
                   <Text
                     style={[
                       styles.assumptionText,
@@ -949,8 +1006,173 @@ export default function ReviewScreen() {
                     </Text>
                   </View>
                 </View>
+
+                {(totals.totalSugarG !== null ||
+                  totals.totalSodiumMg !== null) && (
+                  <View style={styles.macroTilesRow}>
+                    {totals.totalSugarG !== null && (
+                      <View
+                        style={[
+                          styles.macroTile,
+                          {
+                            backgroundColor: colors.glassInner,
+                            borderColor: colors.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.macroTileLbl,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {t('common.sugar')}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.macroTileVal,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {totals.totalSugarG}g
+                        </Text>
+                      </View>
+                    )}
+                    {totals.totalSodiumMg !== null && (
+                      <View
+                        style={[
+                          styles.macroTile,
+                          {
+                            backgroundColor: colors.glassInner,
+                            borderColor: colors.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.macroTileLbl,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {t('common.sodium')}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.macroTileVal,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {totals.totalSodiumMg}mg
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                )}
               </GlassCard>
             </BentoEntrance>
+
+            {draft.label && draft.label.status === 'ok' && (
+              <BentoEntrance index={2}>
+                <GlassCard radius={RADII.xl} contentStyle={styles.card}>
+                  <Text
+                    style={[styles.label, { color: colors.textSecondary }]}
+                  >
+                    {t('review.label.title')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.labelBasisText,
+                      { color: colors.textPrimary },
+                    ]}
+                  >
+                    {draft.label.basis === 'per_100g'
+                      ? t('review.label.basisPer100g')
+                      : draft.label.basis === 'per_100ml'
+                        ? t('review.label.basisPer100ml')
+                        : labelBasisAmount(draft.label)
+                          ? t('review.label.basisPerServing', {
+                              amount: `${labelBasisAmount(draft.label)!.amount}${labelBasisAmount(draft.label)!.unit}`,
+                            })
+                          : t('review.label.basisPerServingNoSize')}
+                    {labelPackageAmount(draft.label)
+                      ? ` · ${t('review.label.netContent', {
+                          amount: `${labelPackageAmount(draft.label)!.amount}${labelPackageAmount(draft.label)!.unit}`,
+                        })}`
+                      : ''}
+                  </Text>
+                  <Text
+                    style={[styles.label, { color: colors.textSecondary }]}
+                  >
+                    {t('review.label.portionTitle')}
+                  </Text>
+                  <View style={styles.quickChipsRow}>
+                    {labelPortionChips(draft.label).map((chip) => {
+                      const active = labelPortionValue === chip.value;
+                      const basis = labelBasisAmount(draft.label!);
+                      return (
+                        <Pressable
+                          key={chip.id}
+                          onPress={() => {
+                            hapticSelection();
+                            handleLabelPortionChange(chip.value);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          style={({ pressed }) => [
+                            styles.quickChip,
+                            {
+                              backgroundColor: active
+                                ? colors.brandPrimarySoft
+                                : colors.glassInner,
+                              borderColor: active
+                                ? colors.brandPrimary
+                                : colors.glassBorder,
+                              transform: [{ scale: pressed ? 0.95 : 1 }],
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.quickChipText,
+                              {
+                                color: active
+                                  ? colors.brandPrimary
+                                  : colors.textSecondary,
+                                fontWeight: active ? '700' : '400',
+                              },
+                            ]}
+                          >
+                            {t(`review.label.${chip.id}`, {
+                              unit: basis?.unit ?? 'g',
+                            })}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <LabelPortionSlider
+                    value={labelPortionValue}
+                    min={labelSliderConfig(draft.label).min}
+                    max={labelSliderConfig(draft.label).max}
+                    step={labelSliderConfig(draft.label).step}
+                    onChange={handleLabelPortionChange}
+                    accessibilityLabel={t('review.label.portionTitle')}
+                  />
+                  <Text
+                    style={[
+                      styles.quickChipsHint,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {labelPortionMode(draft.label) === 'package'
+                      ? t('review.label.sliderHint')
+                      : t('review.label.noNetContentHint')}
+                  </Text>
+                </GlassCard>
+              </BentoEntrance>
+            )}
 
             {getQuickChipGroups(aiCategory).length > 0 && (
               <BentoEntrance index={2}>
@@ -1272,6 +1494,7 @@ export default function ReviewScreen() {
               },
             ]}
           >
+            {!draft.label && (
             <View style={styles.refineRow}>
               <TextInput
                 value={refineInstruction}
@@ -1327,6 +1550,7 @@ export default function ReviewScreen() {
                 )}
               </Pressable>
             </View>
+            )}
 
             {validationError && (
               <Text style={[styles.errorText, { color: colors.statusOver }]}>
@@ -1636,6 +1860,10 @@ const styles = StyleSheet.create({
   },
   saveBtnText: {
     fontSize: 16,
+    fontWeight: '700',
+  },
+  labelBasisText: {
+    fontSize: 14,
     fontWeight: '700',
   },
   assumptionText: {

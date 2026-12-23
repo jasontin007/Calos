@@ -35,11 +35,16 @@ import {
   Image as ImageIcon,
   PenLine,
   RotateCcw,
+  ScanBarcode,
   Sparkles,
   Zap,
   ZapOff,
 } from 'lucide-react-native';
-import type { FoodAnalysisResponse, MealItemDraft } from '@calos/shared';
+import type {
+  FoodAnalysisResponse,
+  LabelAnalysisResponse,
+  MealItemDraft,
+} from '@calos/shared';
 import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../components/BentoEntrance';
@@ -47,9 +52,14 @@ import { GlassCard } from '../components/GlassCard';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import {
   ApiClientError,
+  analyzeLabel,
   analyzePhoto,
   analyzeText,
 } from '../services/api-client';
+import {
+  buildLabelItemDraft,
+  defaultLabelPortionValue,
+} from '../services/label-portion';
 import {
   hapticLight,
   hapticMedium,
@@ -68,7 +78,9 @@ import {
 import { useTheme } from '../theme/ThemeProvider';
 import { BENTO_SPRING_SNAPPY, RADII, SPACING } from '../theme/tokens';
 
-type CaptureMode = 'photo' | 'text';
+type CaptureMode = 'photo' | 'label' | 'text';
+
+const CAPTURE_MODES: readonly CaptureMode[] = ['photo', 'label', 'text'];
 
 function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
   switch (error.code) {
@@ -156,7 +168,7 @@ export default function CaptureScreen() {
     if (segmentPillWidth <= 0) {
       return;
     }
-    const targetX = mode === 'photo' ? 0 : segmentPillWidth;
+    const targetX = CAPTURE_MODES.indexOf(mode) * segmentPillWidth;
     if (reducedMotion) {
       segmentXSv.value = withTiming(targetX, { duration: 120 });
     } else {
@@ -174,10 +186,10 @@ export default function CaptureScreen() {
 
   const handleSegmentLayout = (event: LayoutChangeEvent) => {
     const innerWidth = Math.max(0, Math.floor(event.nativeEvent.layout.width) - 8);
-    const nextPillWidth = Math.floor(innerWidth / 2);
+    const nextPillWidth = Math.floor(innerWidth / CAPTURE_MODES.length);
     if (nextPillWidth > 0 && nextPillWidth !== segmentPillWidth) {
       setSegmentPillWidth(nextPillWidth);
-      segmentXSv.value = mode === 'photo' ? 0 : nextPillWidth;
+      segmentXSv.value = CAPTURE_MODES.indexOf(mode) * nextPillWidth;
     }
   };
 
@@ -306,6 +318,8 @@ export default function CaptureScreen() {
         baseProteinG: item.proteinG,
         baseCarbsG: item.carbsG,
         baseFatG: item.fatG,
+        baseSugarG: item.sugarG,
+        baseSodiumMg: item.sodiumMg,
         sortOrder: idx,
       }));
 
@@ -332,6 +346,46 @@ export default function CaptureScreen() {
     [selectedDateKey, setDraft, router]
   );
 
+  const navigateToReviewWithLabel = useCallback(
+    (
+      label: LabelAnalysisResponse,
+      options: {
+        tempPhotoUri: string | null;
+        aiImageBase64: string | null;
+        aiImageMimeType: 'image/jpeg' | null;
+        userNote: string | null;
+      }
+    ) => {
+      const item = buildLabelItemDraft(
+        label,
+        defaultLabelPortionValue(label),
+        locale
+      );
+      if (!item) {
+        return;
+      }
+      const eatenAt = buildEatenAtIso(selectedDateKey, new Date());
+      setDraft({
+        mealTitle: item.name,
+        mealType: label.suggestedMealType,
+        dateKey: selectedDateKey,
+        eatenAt,
+        sourceType: 'photo_label',
+        aiConfidence: label.confidence,
+        aiCategory: 'packaged',
+        aiAssumption: null,
+        label,
+        userNote: options.userNote,
+        tempPhotoUri: options.tempPhotoUri,
+        aiImageBase64: options.aiImageBase64,
+        aiImageMimeType: options.aiImageMimeType,
+        items: [item],
+      });
+      router.push('/review' as never);
+    },
+    [selectedDateKey, setDraft, router, locale]
+  );
+
   const handleAnalyze = useCallback(async () => {
     if (!deviceId || isAnalyzing) {
       return;
@@ -339,7 +393,7 @@ export default function CaptureScreen() {
 
     setBannerError(null);
 
-    if (mode === 'photo') {
+    if (mode === 'photo' || mode === 'label') {
       if (!capturedUri) {
         return;
       }
@@ -350,15 +404,34 @@ export default function CaptureScreen() {
         preparedTempUri = prepared.tempUri;
 
         const trimmedNote = note.trim();
-        const response = await analyzePhoto(
-          { apiBaseUrl, deviceId },
-          {
-            imageBase64: prepared.base64,
-            mimeType: prepared.mimeType,
-            note: trimmedNote.length > 0 ? trimmedNote : undefined,
-            locale,
+        const payload = {
+          imageBase64: prepared.base64,
+          mimeType: prepared.mimeType,
+          note: trimmedNote.length > 0 ? trimmedNote : undefined,
+          locale,
+        };
+
+        if (mode === 'label') {
+          const label = await analyzeLabel({ apiBaseUrl, deviceId }, payload);
+          if (label.status === 'unclear') {
+            await cleanupTempImage(preparedTempUri);
+            // No invented numbers: prompt a retake or text entry instead.
+            setBannerError({
+              kind: 'label_unclear',
+              detail: label.notes ?? null,
+            });
+            return;
           }
-        );
+          navigateToReviewWithLabel(label, {
+            tempPhotoUri: prepared.tempUri,
+            aiImageBase64: prepared.base64,
+            aiImageMimeType: prepared.mimeType,
+            userNote: trimmedNote.length > 0 ? trimmedNote : null,
+          });
+          return;
+        }
+
+        const response = await analyzePhoto({ apiBaseUrl, deviceId }, payload);
 
         if (response.status === 'not_food') {
           await cleanupTempImage(preparedTempUri);
@@ -455,11 +528,14 @@ export default function CaptureScreen() {
     textInput,
     t,
     navigateToReviewWithAnalysis,
+    navigateToReviewWithLabel,
   ]);
 
   const canAnalyze =
     !isAnalyzing &&
-    (mode === 'photo' ? Boolean(capturedUri) : textInput.trim().length > 0);
+    (mode === 'text'
+      ? textInput.trim().length > 0
+      : Boolean(capturedUri));
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
@@ -539,71 +615,57 @@ export default function CaptureScreen() {
                     </Animated.View>
                   )}
 
-                  <Pressable
-                    onPress={() => {
-                      if (mode !== 'photo') {
-                        hapticSelection();
-                        setMode('photo');
-                        setBannerError(null);
-                      }
-                    }}
-                    style={styles.segmentBtn}
-                  >
-                    <Camera
-                      size={16}
-                      color={
-                        mode === 'photo'
-                          ? colors.textInverse
-                          : colors.textSecondary
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.segmentText,
-                        {
-                          color:
-                            mode === 'photo'
+                  {CAPTURE_MODES.map((captureMode) => {
+                    const active = mode === captureMode;
+                    const ModeIcon =
+                      captureMode === 'photo'
+                        ? Camera
+                        : captureMode === 'label'
+                          ? ScanBarcode
+                          : Sparkles;
+                    const labelKey =
+                      captureMode === 'photo'
+                        ? 'capture.modePhoto'
+                        : captureMode === 'label'
+                          ? 'capture.modeLabel'
+                          : 'capture.modeText';
+                    return (
+                      <Pressable
+                        key={captureMode}
+                        onPress={() => {
+                          if (mode !== captureMode) {
+                            hapticSelection();
+                            setMode(captureMode);
+                            setBannerError(null);
+                          }
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={styles.segmentBtn}
+                      >
+                        <ModeIcon
+                          size={16}
+                          color={
+                            active
                               ? colors.textInverse
-                              : colors.textSecondary,
-                        },
-                      ]}
-                    >
-                      {t('capture.modePhoto')}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      if (mode !== 'text') {
-                        hapticSelection();
-                        setMode('text');
-                        setBannerError(null);
-                      }
-                    }}
-                    style={styles.segmentBtn}
-                  >
-                    <Sparkles
-                      size={16}
-                      color={
-                        mode === 'text'
-                          ? colors.textInverse
-                          : colors.textSecondary
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.segmentText,
-                        {
-                          color:
-                            mode === 'text'
-                              ? colors.textInverse
-                              : colors.textSecondary,
-                        },
-                      ]}
-                    >
-                      {t('capture.modeText')}
-                    </Text>
-                  </Pressable>
+                              : colors.textSecondary
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.segmentText,
+                            {
+                              color: active
+                                ? colors.textInverse
+                                : colors.textSecondary,
+                            },
+                          ]}
+                        >
+                          {t(labelKey)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               </GlassCard>
             </View>
@@ -633,7 +695,7 @@ export default function CaptureScreen() {
                   />
                 )}
 
-                {mode === 'photo' ? (
+                {mode !== 'text' ? (
                   <View style={styles.sectionGap}>
                     {capturedUri ? (
                       <BentoEntrance index={0}>
@@ -974,10 +1036,24 @@ export default function CaptureScreen() {
 
                     <BentoEntrance index={1}>
                       <GlassCard radius={RADII.xl} contentStyle={styles.noteCard}>
+                        {mode === 'label' && (
+                          <Text
+                            style={[
+                              styles.labelHintText,
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {t('capture.labelHint')}
+                          </Text>
+                        )}
                         <TextInput
                           value={note}
                           onChangeText={setNote}
-                          placeholder={t('capture.notePlaceholder')}
+                          placeholder={
+                            mode === 'label'
+                              ? t('capture.labelNotePlaceholder')
+                              : t('capture.notePlaceholder')
+                          }
                           placeholderTextColor={colors.textSecondary}
                           maxLength={500}
                           style={[
@@ -990,6 +1066,7 @@ export default function CaptureScreen() {
                           ]}
                         />
 
+                        {mode === 'photo' && (
                         <View style={styles.chipsWrap}>
                           {quickChips.map((chip) => {
                             const active = hasQuickChip(note, chip);
@@ -1029,6 +1106,7 @@ export default function CaptureScreen() {
                             );
                           })}
                         </View>
+                        )}
                       </GlassCard>
                     </BentoEntrance>
                   </View>
@@ -1141,7 +1219,9 @@ export default function CaptureScreen() {
                       { color: colors.textInverse },
                     ]}
                   >
-                    {t('capture.analyzeBtn')}
+                    {mode === 'label'
+                      ? t('capture.labelAnalyzeBtn')
+                      : t('capture.analyzeBtn')}
                   </Text>
                 </LinearGradient>
               ) : (
@@ -1163,8 +1243,12 @@ export default function CaptureScreen() {
                     ]}
                   >
                     {isAnalyzing
-                      ? t('capture.analyzing')
-                      : t('capture.analyzeBtn')}
+                      ? mode === 'label'
+                        ? t('capture.labelAnalyzing')
+                        : t('capture.analyzing')
+                      : mode === 'label'
+                        ? t('capture.labelAnalyzeBtn')
+                        : t('capture.analyzeBtn')}
                   </Text>
                 </View>
               )}
@@ -1444,6 +1528,10 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  labelHintText: {
+    fontSize: 13,
+    lineHeight: 18,
   },
   noteCard: {
     padding: SPACING.md,

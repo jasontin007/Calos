@@ -4,6 +4,7 @@ import {
   applyPickerConfirm,
   dateToDateKey,
   dateToTimeHHmm,
+  formatTime12Hour,
   pickerMaximumDate,
   pickerValueFromState,
 } from '../services/meal-datetime-picker';
@@ -71,4 +72,15 @@ describe('meal datetime picker helpers', () => {
       pickerMaximumDate('time', { dateKey: '2026-12-24', timeText: '12:00' }, now),
     ).toEqual(now);
   });
+
+  it('formats 12-hour display with AM/PM marker per locale', () => {
+    expect(formatTime12Hour('00:05', 'zh-TW')).toBe('上午 12:05');
+    expect(formatTime12Hour('11:59', 'zh-TW')).toBe('上午 11:59');
+    expect(formatTime12Hour('12:00', 'zh-TW')).toBe('下午 12:00');
+    expect(formatTime12Hour('18:30', 'zh-TW')).toBe('下午 6:30');
+    expect(formatTime12Hour('18:30', 'en')).toBe('6:30 PM');
+    expect(formatTime12Hour('00:05', 'en')).toBe('12:05 AM');
+    expect(formatTime12Hour('bad', 'zh-TW')).toBe('bad');
+  });
 });
+

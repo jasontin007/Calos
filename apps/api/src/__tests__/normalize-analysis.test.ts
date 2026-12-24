@@ -82,9 +82,12 @@ describe('normalizeAnalysisResponse & Nutrition Label Recovery', () => {
       },
     });
 
+    expect(result.resultType).toBe('food');
     expect(result.status).toBe('ok');
-    expect(result.items).toHaveLength(1);
-    expect(result.totalCalories).toBe(210);
+    if (result.resultType === 'food') {
+      expect(result.items).toHaveLength(1);
+      expect(result.totalCalories).toBe(210);
+    }
   });
 
   it('coerces stringified numbers, unit suffixes, kJ strings, and snake_case aliases', () => {

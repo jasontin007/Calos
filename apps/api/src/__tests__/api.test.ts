@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FoodAnalysisResponseSchema,
+  PhotoAnalysisResponseSchema,
   HealthResponseSchema,
   QuotaResponseSchema,
   type FoodAnalysisResponse,
@@ -219,10 +220,14 @@ describe('Calos Hono API (@calos/api)', () => {
         env
       );
       expect(enLabelRes.status).toBe(200);
-      const enLabelData = FoodAnalysisResponseSchema.parse(await enLabelRes.json());
+      const enLabelData = PhotoAnalysisResponseSchema.parse(await enLabelRes.json());
+      expect(enLabelData.resultType).toBe('label');
       expect(enLabelData.status).toBe('ok');
       expect(enLabelData.sourceKind).toBe('photo_label');
-      expect(enLabelData.mealTitle).toContain('Nutrition Label');
+      if (enLabelData.resultType === 'label') {
+        expect(enLabelData.basis).toBe('per_100g');
+        expect(enLabelData.productName).toBeTruthy();
+      }
     });
 
     it('applies distinct portion and prep modifiers for photo notes (empty vs 吃一半 vs 飯減半 vs 不吃飯 vs 去皮, 飯減半)', async () => {

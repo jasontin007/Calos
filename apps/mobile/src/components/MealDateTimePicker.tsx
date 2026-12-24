@@ -3,19 +3,13 @@ import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADII, SPACING } from '../theme/tokens';
 import {
-  buildCalendarMonth,
   calendarDraftToDate,
-  canGoNextMonth,
   clampDraftToMaximum,
   dateToDateKey,
-  formatMonthTitle,
   pickerLocale,
-  shiftMonth,
-  weekdayLabels,
   type MealPickerMode,
 } from '../services/meal-datetime-picker';
 
@@ -34,14 +28,15 @@ export interface MealDateTimePickerProps {
 }
 
 /**
- * Separate date and time pickers for meal detail.
- * Date: custom mini calendar in its own modal card (month arrows, future
- * days disabled), explicit cancel/confirm.
+ * Separate native date and time pickers for meal detail.
+ * Date: iOS native inline calendar (tapping the month/year header opens
+ * the native year/month selector), Android native date dialog.
  * Time: native spinner wheel — iOS in a modal card with cancel/confirm,
  * Android native dialog. AM/PM (is24Hour=false, en-US locale) so the
  * wheel shows exactly two day periods.
- * Cancel/backdrop discard the draft; confirm writes it (clamped to
- * maximumDate). Mount only while open so the draft resets from `value`.
+ * iOS pickers sit in a centered fade-in modal card; cancel/backdrop
+ * discard the draft, confirm writes it (clamped to maximumDate, today
+ * for dates). Mount only while open so the draft resets from `value`.
  */
 export function MealDateTimePicker({
   mode,
@@ -56,24 +51,23 @@ export function MealDateTimePicker({
 }: MealDateTimePickerProps) {
   const { colors, isDark } = useTheme();
   const [draft, setDraft] = useState<Date>(value);
-  const [draftDateKey, setDraftDateKey] = useState(() => dateToDateKey(value));
-  const [viewMonth, setViewMonth] = useState(() => ({
-    year: value.getFullYear(),
-    monthIndex: value.getMonth(),
-  }));
 
-  if (mode === 'time' && Platform.OS === 'android') {
+  if (Platform.OS === 'android') {
     return (
       <DateTimePicker
         value={value}
-        mode="time"
+        mode={mode}
         display="default"
         is24Hour={false}
-        locale={pickerLocale('time', locale)}
+        locale={pickerLocale(mode, locale)}
         maximumDate={maximumDate}
         onChange={(event: DateTimePickerEvent, selected?: Date) => {
           if (event.type === 'set' && selected) {
-            onConfirm(clampDraftToMaximum(selected, maximumDate));
+            onConfirm(
+              mode === 'date'
+                ? calendarDraftToDate(dateToDateKey(selected), value)
+                : clampDraftToMaximum(selected, maximumDate),
+            );
           } else {
             onCancel();
           }
@@ -82,15 +76,10 @@ export function MealDateTimePicker({
     );
   }
 
-  const cells =
-    mode === 'date'
-      ? buildCalendarMonth(viewMonth.year, viewMonth.monthIndex, draftDateKey)
-      : [];
-  const nextEnabled = canGoNextMonth(viewMonth.year, viewMonth.monthIndex);
-
   const confirm = () => {
     if (mode === 'date') {
-      onConfirm(calendarDraftToDate(draftDateKey, value));
+      // Keep the meal's time of day; only the calendar day changes.
+      onConfirm(calendarDraftToDate(dateToDateKey(draft), value));
     } else {
       onConfirm(clampDraftToMaximum(draft, maximumDate));
     }
@@ -114,120 +103,22 @@ export function MealDateTimePicker({
         >
           <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
 
-          {mode === 'date' ? (
-            <View>
-              <View style={styles.monthHeader}>
-                <Text style={[styles.monthTitle, { color: colors.textPrimary }]}>
-                  {formatMonthTitle(viewMonth.year, viewMonth.monthIndex, locale)}
-                </Text>
-                <View style={styles.monthArrows}>
-                  <Pressable
-                    onPress={() =>
-                      setViewMonth((m) => shiftMonth(m.year, m.monthIndex, -1))
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="previous month"
-                    hitSlop={8}
-                    style={styles.arrowBtn}
-                  >
-                    <ChevronLeft size={20} color={colors.textSecondary} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() =>
-                      nextEnabled &&
-                      setViewMonth((m) => shiftMonth(m.year, m.monthIndex, 1))
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="next month"
-                    accessibilityState={{ disabled: !nextEnabled }}
-                    hitSlop={8}
-                    style={[styles.arrowBtn, { opacity: nextEnabled ? 1 : 0.3 }]}
-                  >
-                    <ChevronRight size={20} color={colors.textSecondary} />
-                  </Pressable>
-                </View>
-              </View>
-
-              <View style={styles.weekRow}>
-                {weekdayLabels(locale).map((label, i) => (
-                  <Text
-                    key={`${label}-${i}`}
-                    style={[styles.weekLabel, { color: colors.textSecondary }]}
-                  >
-                    {label}
-                  </Text>
-                ))}
-              </View>
-
-              <View style={styles.grid}>
-                {cells.map((cell, i) =>
-                  cell === null ? (
-                    <View key={`pad-${i}`} style={styles.cell} />
-                  ) : (
-                    <Pressable
-                      key={cell.dateKey}
-                      disabled={cell.disabled}
-                      onPress={() => setDraftDateKey(cell.dateKey)}
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        selected: cell.isSelected,
-                        disabled: cell.disabled,
-                      }}
-                      accessibilityLabel={cell.dateKey}
-                      style={styles.cell}
-                    >
-                      <View
-                        style={[
-                          styles.dayCircle,
-                          cell.isSelected && {
-                            backgroundColor: colors.brandPrimary,
-                          },
-                          !cell.isSelected &&
-                            cell.isToday && {
-                              borderWidth: 1.5,
-                              borderColor: colors.brandPrimary,
-                            },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.dayText,
-                            {
-                              color: cell.isSelected
-                                ? colors.textInverse
-                                : colors.textPrimary,
-                              opacity: cell.disabled ? 0.3 : 1,
-                              fontWeight:
-                                cell.isSelected || cell.isToday ? '700' : '400',
-                            },
-                          ]}
-                        >
-                          {cell.day}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ),
-                )}
-              </View>
-            </View>
-          ) : (
-            <DateTimePicker
-              value={draft}
-              mode="time"
-              display="spinner"
-              is24Hour={false}
-              locale={pickerLocale('time', locale)}
-              maximumDate={maximumDate}
-              themeVariant={isDark ? 'dark' : 'light'}
-              accentColor={colors.brandPrimary}
-              onChange={(_event: DateTimePickerEvent, selected?: Date) => {
-                if (selected) {
-                  setDraft(selected);
-                }
-              }}
-              style={styles.picker}
-            />
-          )}
+          <DateTimePicker
+            value={draft}
+            mode={mode}
+            display={mode === 'date' ? 'inline' : 'spinner'}
+            is24Hour={false}
+            locale={pickerLocale(mode, locale)}
+            maximumDate={maximumDate}
+            themeVariant={isDark ? 'dark' : 'light'}
+            accentColor={colors.brandPrimary}
+            onChange={(_event: DateTimePickerEvent, selected?: Date) => {
+              if (selected) {
+                setDraft(selected);
+              }
+            }}
+            style={styles.picker}
+          />
 
           <View style={styles.actions}>
             <Pressable
@@ -285,52 +176,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',
-  },
-  monthHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: SPACING.sm,
-  },
-  monthTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  monthArrows: {
-    flexDirection: 'row',
-    gap: SPACING.md,
-  },
-  arrowBtn: {
-    padding: 4,
-  },
-  weekRow: {
-    flexDirection: 'row',
-    marginBottom: 4,
-  },
-  weekLabel: {
-    flex: 1,
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  cell: {
-    width: `${100 / 7}%`,
-    alignItems: 'center',
-    paddingVertical: 3,
-  },
-  dayCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dayText: {
-    fontSize: 15,
   },
   picker: {
     alignSelf: 'center',

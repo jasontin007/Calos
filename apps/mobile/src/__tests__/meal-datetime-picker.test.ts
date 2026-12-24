@@ -3,19 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
   applyAndroidPickerEvent,
   applyPickerConfirm,
-  buildCalendarMonth,
   calendarDraftToDate,
-  canGoNextMonth,
   clampDraftToMaximum,
   dateToDateKey,
   dateToTimeHHmm,
-  formatMonthTitle,
   formatTime12Hour,
   pickerLocale,
   pickerMaximumDate,
   pickerValueFromState,
-  shiftMonth,
-  weekdayLabels,
 } from '../services/meal-datetime-picker';
 
 const now = new Date(2026, 11, 24, 18, 30, 0, 0); // 2026-12-24 18:30 local
@@ -115,38 +110,9 @@ describe('meal datetime picker helpers', () => {
 
 
 describe('custom calendar date picker', () => {
-  it('builds month grid with weekday offset and future days disabled', () => {
-    // Dec 2026: 1st is a Tuesday (offset 2), 31 days; now = Dec 24.
-    const cells = buildCalendarMonth(2026, 11, '2026-12-20', now);
-    expect(cells.slice(0, 2)).toEqual([null, null]);
-    expect(cells).toHaveLength(2 + 31);
-    const day20 = cells.find((c) => c?.day === 20);
-    expect(day20).toMatchObject({ dateKey: '2026-12-20', isSelected: true, disabled: false });
-    expect(cells.find((c) => c?.day === 24)).toMatchObject({ isToday: true, disabled: false });
-    expect(cells.find((c) => c?.day === 25)).toMatchObject({ disabled: true });
-    expect(cells.find((c) => c?.day === 31)).toMatchObject({ disabled: true });
-  });
 
-  it('handles February leap years and past months fully enabled', () => {
-    const feb = buildCalendarMonth(2028, 1, '2028-02-29', new Date(2028, 2, 1));
-    expect(feb.filter(Boolean)).toHaveLength(29);
-    expect(feb.every((c) => c === null || !c.disabled)).toBe(true);
-  });
 
-  it('shifts months across years and blocks future month navigation', () => {
-    expect(shiftMonth(2026, 0, -1)).toEqual({ year: 2025, monthIndex: 11 });
-    expect(shiftMonth(2026, 11, 1)).toEqual({ year: 2027, monthIndex: 0 });
-    expect(canGoNextMonth(2026, 10, now)).toBe(true);
-    expect(canGoNextMonth(2026, 11, now)).toBe(false);
-    expect(canGoNextMonth(2027, 0, now)).toBe(false);
-  });
 
-  it('formats month title and weekday labels by locale', () => {
-    expect(formatMonthTitle(2026, 11, 'zh-TW')).toBe('2026年12月');
-    expect(formatMonthTitle(2026, 11, 'en')).toContain('December');
-    expect(weekdayLabels('zh-TW')).toEqual(['日', '一', '二', '三', '四', '五', '六']);
-    expect(weekdayLabels('en')).toHaveLength(7);
-  });
 
   it('calendar draft confirm keeps meal time and clamps future day', () => {
     const base = new Date(2026, 11, 20, 21, 15);
@@ -173,5 +139,17 @@ describe('meal datetime picker modal presentation', () => {
     expect(source).not.toContain('animationType="slide"');
     expect(source).toContain("justifyContent: 'center'");
     expect(source).not.toContain("justifyContent: 'flex-end'");
+  });
+
+  it('uses native inline calendar for date and native AM/PM spinner for time', () => {
+    const source = readFileSync(
+      new URL('../components/MealDateTimePicker.tsx', import.meta.url),
+      'utf8',
+    );
+    expect(source).toContain("mode === 'date' ? 'inline' : 'spinner'");
+    expect(source).toContain('pickerLocale(mode, locale)');
+    expect(source).toContain('maximumDate={maximumDate}');
+    expect(pickerLocale('date', 'zh-TW')).toBe('zh-TW');
+    expect(pickerLocale('time', 'zh-TW')).toBe('en-US');
   });
 });

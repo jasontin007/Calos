@@ -112,7 +112,7 @@ export function applyAndroidPickerEvent(
  * Locale handed to the native time picker. The native iOS spinner is used
  * with AM/PM (is24Hour=false), so time mode pins en-US: zh locales would
  * split the day into several periods （凌晨/清晨/上午/中午/下午/晚上）.
- * Date mode uses the custom calendar, which follows the app language.
+ * Date mode is the native inline calendar, following the app language.
  */
 export function pickerLocale(mode: MealPickerMode, appLocale: string): string {
   return mode === 'time' ? 'en-US' : appLocale;
@@ -142,87 +142,6 @@ export function formatTime12Hour(timeHHmm: string, locale: string): string {
     return `${isPm ? '下午' : '上午'} ${hours12}:${minutes}`;
   }
   return `${hours12}:${minutes} ${isPm ? 'PM' : 'AM'}`;
-}
-
-/** One cell of the custom mini calendar; null cells pad the first week. */
-export interface CalendarCell {
-  day: number;
-  dateKey: string;
-  isToday: boolean;
-  isSelected: boolean;
-  /** Future days are disabled: meals are records, not plans. */
-  disabled: boolean;
-}
-
-/**
- * Build the grid for one month (Sunday-first weeks). Leading nulls align
- * the 1st under its weekday; no trailing padding (rows wrap naturally).
- */
-export function buildCalendarMonth(
-  year: number,
-  monthIndex: number,
-  selectedDateKey: string,
-  now: Date = new Date(),
-): (CalendarCell | null)[] {
-  const first = new Date(year, monthIndex, 1);
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-  const todayKey = dateToDateKey(now);
-  const cells: (CalendarCell | null)[] = Array.from(
-    { length: first.getDay() },
-    () => null,
-  );
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    const dateKey = dateToDateKey(new Date(year, monthIndex, day));
-    cells.push({
-      day,
-      dateKey,
-      isToday: dateKey === todayKey,
-      isSelected: dateKey === selectedDateKey,
-      disabled: dateKey > todayKey,
-    });
-  }
-  return cells;
-}
-
-/** Shift a (year, monthIndex) pair by whole months, wrapping years. */
-export function shiftMonth(
-  year: number,
-  monthIndex: number,
-  delta: number,
-): { year: number; monthIndex: number } {
-  const total = year * 12 + monthIndex + delta;
-  return { year: Math.floor(total / 12), monthIndex: ((total % 12) + 12) % 12 };
-}
-
-/** Next-month arrow is disabled once the calendar shows the current month. */
-export function canGoNextMonth(
-  year: number,
-  monthIndex: number,
-  now: Date = new Date(),
-): boolean {
-  return year * 12 + monthIndex < now.getFullYear() * 12 + now.getMonth();
-}
-
-/** Calendar header: zh "2026年12月", others "December 2026". */
-export function formatMonthTitle(
-  year: number,
-  monthIndex: number,
-  locale: string,
-): string {
-  if (locale.toLowerCase().startsWith('zh')) {
-    return `${year}年${monthIndex + 1}月`;
-  }
-  return new Date(year, monthIndex, 1).toLocaleDateString(locale, {
-    month: 'long',
-    year: 'numeric',
-  });
-}
-
-/** Sunday-first weekday header labels. */
-export function weekdayLabels(locale: string): string[] {
-  return locale.toLowerCase().startsWith('zh')
-    ? ['日', '一', '二', '三', '四', '五', '六']
-    : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 }
 
 /**

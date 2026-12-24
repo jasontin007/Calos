@@ -203,7 +203,7 @@
     "emptyItemsError": "請至少保留一個食物品項。",
     "emptyItemNameError": "請填寫所有品項的名稱（不可為空白）",
     "emptyPortionError": "請輸入大於 0 的有效份量數字",
-    "invalidDateTimeError": "請輸入有效的日期 (YYYY-MM-DD) 與時間 (HH:mm)",
+    "invalidDateTimeError": "請選擇有效的日期與時間",
     "label": {
       "title": "營養標籤換算",
       "convertedNote": "按標籤換算，唔係估",

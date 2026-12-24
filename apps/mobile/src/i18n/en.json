@@ -203,7 +203,7 @@
     "emptyItemsError": "Please keep at least one food item.",
     "emptyItemNameError": "Please enter a name for every item (cannot be blank)",
     "emptyPortionError": "Please enter a valid portion quantity greater than 0",
-    "invalidDateTimeError": "Please enter a valid date (YYYY-MM-DD) and time (HH:mm)",
+    "invalidDateTimeError": "Please pick a valid date and time",
     "label": {
       "title": "Nutrition label conversion",
       "convertedNote": "Converted from the label, not estimated",

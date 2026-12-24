@@ -24,8 +24,6 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Heart,
   Pencil,
@@ -64,7 +62,6 @@ import {
   resolveRefineSourceKind,
 } from '../../services/api-client';
 import {
-  hapticLight,
   hapticMedium,
   hapticSelection,
   hapticSuccess,
@@ -78,6 +75,7 @@ import {
 } from '../../services/image-service';
 import {
   applyPickerConfirm,
+  formatTime12Hour,
   pickerMaximumDate,
   pickerValueFromState,
   type MealPickerMode,
@@ -123,16 +121,6 @@ function isValidTimeHHmm(timeHHmm: string): boolean {
   return h >= 0 && h <= 23 && m >= 0 && m <= 59;
 }
 
-function shiftDateKey(dateKey: string, deltaDays: number): string {
-  const baseKey = isValidCalendarDateKey(dateKey) ? dateKey.trim() : getLocalDateKey();
-  const parts = baseKey.split('-').map((n) => Number.parseInt(n, 10));
-  const [y, m, d] = parts;
-  const date = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(date.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 function extractTimeHHmm(iso: string): string {
   const parsed = new Date(iso);
@@ -142,15 +130,6 @@ function extractTimeHHmm(iso: string): string {
   return `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
 }
 
-function shiftTimeHHmm(hhmm: string, deltaMinutes: number): string {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  const baseHours = match ? Number.parseInt(match[1], 10) : 12;
-  const baseMinutes = match ? Number.parseInt(match[2], 10) : 0;
-  const total = (((baseHours * 60 + baseMinutes + deltaMinutes) % 1440) + 1440) % 1440;
-  const h = String(Math.floor(total / 60)).padStart(2, '0');
-  const m = String(total % 60).padStart(2, '0');
-  return `${h}:${m}`;
-}
 
 function combineDateKeyAndTime(dateKey: string, timeHHmm: string): string {
   const dateParts = dateKey.split('-').map((n) => Number.parseInt(n, 10));
@@ -933,7 +912,7 @@ export default function MealDetailScreen() {
                         },
                       ]}
                     >
-                      {t(`today.${mealType}`)} · {metaDateLabel} {timeText}
+                      {t(`today.${mealType}`)} · {metaDateLabel} {formatTime12Hour(timeText, locale)}
                     </Text>
                     <Pencil
                       size={11}
@@ -1087,17 +1066,6 @@ export default function MealDetailScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, -1));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Calendar size={14} color={colors.brandPrimary} />
                       <Pressable
                         onPress={() => {
@@ -1118,17 +1086,6 @@ export default function MealDetailScreen() {
                           {dateKey}
                         </Text>
                       </Pressable>
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, 1));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronRight size={16} color={colors.textSecondary} />
-                      </Pressable>
                     </View>
                   </View>
 
@@ -1142,17 +1099,6 @@ export default function MealDetailScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, -30));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Clock size={14} color={colors.brandPrimary} />
                       <Pressable
                         onPress={() => {
@@ -1170,19 +1116,8 @@ export default function MealDetailScreen() {
                             { color: colors.textPrimary },
                           ]}
                         >
-                          {timeText}
+                          {formatTime12Hour(timeText, locale)}
                         </Text>
-                      </Pressable>
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, 30));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronRight size={16} color={colors.textSecondary} />
                       </Pressable>
                     </View>
                   </View>
@@ -1614,9 +1549,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 6,
     gap: 4,
-  },
-  stepIconBtn: {
-    padding: 2,
   },
   dateInput: {
     flex: 1,

@@ -499,6 +499,7 @@ export default function ReviewScreen() {
           : 'text_ai';
 
       const currentMealPayload: FoodAnalysisResponse = {
+        resultType: 'food',
         status: 'ok',
         sourceKind: currentAnalysisSourceKind,
         mealTitle:

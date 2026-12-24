@@ -274,7 +274,9 @@
     "notFound": "Meal not found",
     "discardTitle": "Discard unsaved changes?",
     "discardBody": "Going back will discard your edits.",
-    "discardConfirm": "Discard"
+    "discardConfirm": "Discard",
+    "sheetTitle": "Meal date",
+    "timeLabel": "Time"
   },
   "trends": {
     "eyebrow": "INSIGHTS",

@@ -65,9 +65,10 @@ import {
 import {
   buildLabelItemDraft,
   defaultLabelPortionValue,
-  labelPortionChips,
+  labelPortionDisplay,
   labelPortionMode,
   labelSliderConfig,
+  labelSliderSnapPoints,
   snapLabelPortionValue,
 } from '../services/label-portion';
 import {
@@ -1107,51 +1108,49 @@ export default function ReviewScreen() {
                   >
                     {t('review.label.portionTitle')}
                   </Text>
-                  <View style={styles.quickChipsRow}>
-                    {labelPortionChips(draft.label).map((chip) => {
-                      const active = labelPortionValue === chip.value;
-                      const basis = labelBasisAmount(draft.label!);
-                      return (
-                        <Pressable
-                          key={chip.id}
-                          onPress={() => {
-                            hapticSelection();
-                            handleLabelPortionChange(chip.value);
-                          }}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          style={({ pressed }) => [
-                            styles.quickChip,
-                            {
-                              backgroundColor: active
-                                ? colors.brandPrimarySoft
-                                : colors.glassInner,
-                              borderColor: active
-                                ? colors.brandPrimary
-                                : colors.glassBorder,
-                              transform: [{ scale: pressed ? 0.95 : 1 }],
-                            },
+                  {(() => {
+                    const display = labelPortionDisplay(
+                      draft.label,
+                      labelPortionValue,
+                      locale
+                    );
+                    return (
+                      <View style={styles.labelPortionDisplayRow}>
+                        <Text
+                          style={[
+                            styles.labelPortionPercent,
+                            tabularNums(),
+                            { color: colors.brandPrimary },
                           ]}
                         >
+                          {display.percent}%
+                        </Text>
+                        <View>
                           <Text
                             style={[
-                              styles.quickChipText,
-                              {
-                                color: active
-                                  ? colors.brandPrimary
-                                  : colors.textSecondary,
-                                fontWeight: active ? '700' : '400',
-                              },
+                              styles.labelPortionAmount,
+                              tabularNums(),
+                              { color: colors.textPrimary },
                             ]}
                           >
-                            {t(`review.label.${chip.id}`, {
-                              unit: basis?.unit ?? 'g',
-                            })}
+                            {display.amountText}
                           </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                          <Text
+                            style={[
+                              styles.labelPortionKcal,
+                              tabularNums(),
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {Math.round(totals.totalCalories)} kcal ·{' '}
+                            {t('common.protein')} {totals.totalProteinG}g ·{' '}
+                            {t('common.carbs')} {totals.totalCarbsG}g ·{' '}
+                            {t('common.fat')} {totals.totalFatG}g
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })()}
                   <LabelPortionSlider
                     value={labelPortionValue}
                     min={labelSliderConfig(draft.label).min}
@@ -1159,6 +1158,7 @@ export default function ReviewScreen() {
                     step={labelSliderConfig(draft.label).step}
                     onChange={handleLabelPortionChange}
                     accessibilityLabel={t('review.label.portionTitle')}
+                    snapPoints={labelSliderSnapPoints(draft.label)}
                   />
                   <Text
                     style={[
@@ -1865,6 +1865,26 @@ const styles = StyleSheet.create({
   labelBasisText: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  labelPortionDisplayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  labelPortionPercent: {
+    fontSize: 34,
+    fontWeight: '800',
+    minWidth: 96,
+  },
+  labelPortionAmount: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  labelPortionKcal: {
+    fontSize: 12.5,
+    marginTop: 2,
   },
   assumptionText: {
     fontSize: 12,

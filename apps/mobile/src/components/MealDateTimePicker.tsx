@@ -5,7 +5,10 @@ import DateTimePicker, {
 } from '@react-native-community/datetimepicker';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADII, SPACING } from '../theme/tokens';
-import type { MealPickerMode } from '../services/meal-datetime-picker';
+import {
+  pickerLocale,
+  type MealPickerMode,
+} from '../services/meal-datetime-picker';
 
 export interface MealDateTimePickerProps {
   mode: MealPickerMode;
@@ -49,6 +52,7 @@ export function MealDateTimePicker({
         mode={mode}
         display="default"
         is24Hour={false}
+        locale={pickerLocale(mode, locale)}
         maximumDate={maximumDate}
         onChange={(event: DateTimePickerEvent, selected?: Date) => {
           if (event.type === 'set' && selected) {
@@ -78,7 +82,7 @@ export function MealDateTimePicker({
             display={mode === 'date' ? 'inline' : 'spinner'}
             is24Hour={false}
             maximumDate={maximumDate}
-            locale={locale}
+            locale={pickerLocale(mode, locale)}
             themeVariant={isDark ? 'dark' : 'light'}
             accentColor={colors.brandPrimary}
             onChange={(_event: DateTimePickerEvent, selected?: Date) => {

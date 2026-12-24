@@ -48,6 +48,7 @@ export function MealDateTimePicker({
         value={value}
         mode={mode}
         display="default"
+        is24Hour={false}
         maximumDate={maximumDate}
         onChange={(event: DateTimePickerEvent, selected?: Date) => {
           if (event.type === 'set' && selected) {
@@ -75,6 +76,7 @@ export function MealDateTimePicker({
             value={draft}
             mode={mode}
             display={mode === 'date' ? 'inline' : 'spinner'}
+            is24Hour={false}
             maximumDate={maximumDate}
             locale={locale}
             themeVariant={isDark ? 'dark' : 'light'}

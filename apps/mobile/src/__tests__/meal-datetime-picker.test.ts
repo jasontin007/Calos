@@ -3,25 +3,18 @@ import {
   applyAndroidPickerEvent,
   applyPickerConfirm,
   buildCalendarMonth,
+  calendarDraftToDate,
   canGoNextMonth,
-  formatMonthTitle,
   clampDraftToMaximum,
-  dateFromTimeWheel,
   dateToDateKey,
   dateToTimeHHmm,
-  dayPeriodLabels,
+  formatMonthTitle,
   formatTime12Hour,
   pickerLocale,
   pickerMaximumDate,
   pickerValueFromState,
-  sheetDraftChanged,
-  sheetDraftToDate,
   shiftMonth,
-  timeWheelFromDate,
-  wheelHour24,
-  wheelIndexFromOffset,
   weekdayLabels,
-  wheelOffsetForIndex,
 } from '../services/meal-datetime-picker';
 
 const now = new Date(2026, 11, 24, 18, 30, 0, 0); // 2026-12-24 18:30 local
@@ -98,62 +91,16 @@ describe('meal datetime picker helpers', () => {
     expect(formatTime12Hour('bad', 'zh-TW')).toBe('bad');
   });
 
-  it('native date picker follows app locale (time wheel is custom)', () => {
+  it('native time wheel pins en-US for AM/PM; calendar follows app locale', () => {
+    expect(pickerLocale('time', 'zh-TW')).toBe('en-US');
+    expect(pickerLocale('time', 'en')).toBe('en-US');
     expect(pickerLocale('date', 'zh-TW')).toBe('zh-TW');
     expect(pickerLocale('date', 'en')).toBe('en');
   });
 
-  it('day-period column has exactly 上午/下午 in zh, AM/PM otherwise', () => {
-    expect(dayPeriodLabels('zh-TW')).toEqual(['上午', '下午']);
-    expect(dayPeriodLabels('en')).toEqual(['AM', 'PM']);
-  });
-
-  it('converts wheel 12-hour to 24-hour （上午12=00, 下午12=12)', () => {
-    expect(wheelHour24('am', 12)).toBe(0);
-    expect(wheelHour24('am', 1)).toBe(1);
-    expect(wheelHour24('am', 11)).toBe(11);
-    expect(wheelHour24('pm', 12)).toBe(12);
-    expect(wheelHour24('pm', 1)).toBe(13);
-    expect(wheelHour24('pm', 6)).toBe(18);
-    expect(wheelHour24('pm', 11)).toBe(23);
-  });
-
-  it('wheel draft round-trips through Date keeping the calendar day', () => {
-    const base = new Date(2026, 11, 20, 18, 30);
-    expect(timeWheelFromDate(base)).toEqual({ period: 'pm', hour12: 6, minute: 30 });
-    expect(timeWheelFromDate(new Date(2026, 11, 20, 0, 5))).toEqual({
-      period: 'am',
-      hour12: 12,
-      minute: 5,
-    });
-    expect(timeWheelFromDate(new Date(2026, 11, 20, 12, 0))).toEqual({
-      period: 'pm',
-      hour12: 12,
-      minute: 0,
-    });
-    const confirmed = dateFromTimeWheel(base, { period: 'am', hour12: 12, minute: 5 });
-    expect(dateToDateKey(confirmed)).toBe('2026-12-20');
-    expect(dateToTimeHHmm(confirmed)).toBe('00:05');
-    expect(
-      dateToTimeHHmm(dateFromTimeWheel(base, { period: 'pm', hour12: 12, minute: 0 })),
-    ).toBe('12:00');
-  });
-
-  it('confirming a wheel draft updates time; cancel leaves state untouched', () => {
-    const base = pickerValueFromState(current, now);
-    const draft = dateFromTimeWheel(base, { period: 'pm', hour12: 6, minute: 45 });
-    expect(applyPickerConfirm('time', draft, current, now)).toEqual({
-      dateKey: '2026-12-20',
-      timeText: '18:45',
-    });
-    // Cancel never calls confirm; a missing value changes nothing.
-    expect(applyPickerConfirm('time', undefined, current, now)).toBeNull();
-  });
-
-  it('wheel confirm today clamps future time back to now', () => {
+  it('native time confirm today clamps future time back to now', () => {
     const today = { dateKey: '2026-12-24', timeText: '12:00' };
-    const base = pickerValueFromState(today, now);
-    const draft = dateFromTimeWheel(base, { period: 'pm', hour12: 11, minute: 59 });
+    const draft = new Date(2026, 11, 24, 23, 59);
     const clamped = clampDraftToMaximum(
       draft,
       pickerMaximumDate('time', today, now),
@@ -163,21 +110,10 @@ describe('meal datetime picker helpers', () => {
     // Past dates have no maximum, draft passes through.
     expect(clampDraftToMaximum(draft, undefined)).toBe(draft);
   });
-
-  it('wheel scroll offset maps to nearest row index, clamped', () => {
-    expect(wheelOffsetForIndex(0, 40)).toBe(0);
-    expect(wheelOffsetForIndex(30, 40)).toBe(1200);
-    expect(wheelIndexFromOffset(0, 40, 60)).toBe(0);
-    expect(wheelIndexFromOffset(19, 40, 60)).toBe(0);
-    expect(wheelIndexFromOffset(21, 40, 60)).toBe(1);
-    expect(wheelIndexFromOffset(-80, 40, 2)).toBe(0);
-    expect(wheelIndexFromOffset(9999, 40, 2)).toBe(1);
-    expect(wheelIndexFromOffset(1200, 40, 60)).toBe(30);
-  });
 });
 
 
-describe('bottom sheet calendar', () => {
+describe('custom calendar date picker', () => {
   it('builds month grid with weekday offset and future days disabled', () => {
     // Dec 2026: 1st is a Tuesday (offset 2), 31 days; now = Dec 24.
     const cells = buildCalendarMonth(2026, 11, '2026-12-20', now);
@@ -211,18 +147,16 @@ describe('bottom sheet calendar', () => {
     expect(weekdayLabels('en')).toHaveLength(7);
   });
 
-  it('sheet draft save combines day and wheel, clamping future time today', () => {
-    const saved = sheetDraftToDate('2026-12-20', { period: 'pm', hour12: 9, minute: 15 }, now);
-    expect(dateToDateKey(saved)).toBe('2026-12-20');
-    expect(dateToTimeHHmm(saved)).toBe('21:15');
-    const clamped = sheetDraftToDate('2026-12-24', { period: 'pm', hour12: 11, minute: 59 }, now);
-    expect(dateToTimeHHmm(clamped)).toBe('18:30');
-  });
-
-  it('detects draft changes for X-to-save header switch', () => {
-    const initial = new Date(2026, 11, 20, 21, 15);
-    expect(sheetDraftChanged(initial, '2026-12-20', { period: 'pm', hour12: 9, minute: 15 })).toBe(false);
-    expect(sheetDraftChanged(initial, '2026-12-19', { period: 'pm', hour12: 9, minute: 15 })).toBe(true);
-    expect(sheetDraftChanged(initial, '2026-12-20', { period: 'pm', hour12: 9, minute: 16 })).toBe(true);
+  it('calendar draft confirm keeps meal time and clamps future day', () => {
+    const base = new Date(2026, 11, 20, 21, 15);
+    const picked = calendarDraftToDate('2026-12-19', base, now);
+    expect(dateToDateKey(picked)).toBe('2026-12-19');
+    expect(dateToTimeHHmm(picked)).toBe('21:15');
+    expect(
+      applyPickerConfirm('date', picked, { dateKey: '2026-12-20', timeText: '21:15' }, now),
+    ).toEqual({ dateKey: '2026-12-19', timeText: '21:15' });
+    const clamped = calendarDraftToDate('2026-12-31', base, now);
+    expect(dateToDateKey(clamped)).toBe('2026-12-24');
+    expect(dateToTimeHHmm(clamped)).toBe('21:15');
   });
 });

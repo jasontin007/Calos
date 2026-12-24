@@ -74,11 +74,10 @@ import {
   resolveThumbnailUri,
 } from '../../services/image-service';
 import {
-  applyPickerConfirm,
+  dateToDateKey,
+  dateToTimeHHmm,
   formatTime12Hour,
-  pickerMaximumDate,
   pickerValueFromState,
-  type MealPickerMode,
 } from '../../services/meal-datetime-picker';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
 import { useToastStore } from '../../store/useToastStore';
@@ -230,7 +229,7 @@ export default function MealDetailScreen() {
   const [thumbValid, setThumbValid] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [showDateTime, setShowDateTime] = useState(false);
-  const [pickerMode, setPickerMode] = useState<MealPickerMode | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [noteEditing, setNoteEditing] = useState(false);
   const [expandedItemIndex, setExpandedItemIndex] = useState<number | null>(null);
   const initialSnapshotRef = useRef<string | null>(null);
@@ -1070,7 +1069,7 @@ export default function MealDetailScreen() {
                       <Pressable
                         onPress={() => {
                           hapticSelection();
-                          setPickerMode('date');
+                          setPickerOpen(true);
                         }}
                         accessibilityRole="button"
                         accessibilityLabel={t('mealDetail.pickDate')}
@@ -1103,7 +1102,7 @@ export default function MealDetailScreen() {
                       <Pressable
                         onPress={() => {
                           hapticSelection();
-                          setPickerMode('time');
+                          setPickerOpen(true);
                         }}
                         accessibilityRole="button"
                         accessibilityLabel={t('mealDetail.pickTime')}
@@ -1394,30 +1393,20 @@ export default function MealDetailScreen() {
           </View>
           )}
         </KeyboardAvoidingView>
-        {pickerMode && (
+        {pickerOpen && (
           <MealDateTimePicker
-            mode={pickerMode}
             value={pickerValueFromState({ dateKey, timeText })}
-            maximumDate={pickerMaximumDate(pickerMode, { dateKey, timeText })}
             locale={locale}
-            title={t(
-              pickerMode === 'date' ? 'mealDetail.pickDate' : 'mealDetail.pickTime',
-            )}
-            confirmLabel={t('common.confirm')}
-            cancelLabel={t('common.cancel')}
-            onCancel={() => setPickerMode(null)}
+            title={t('mealDetail.sheetTitle')}
+            timeLabel={t('mealDetail.timeLabel')}
+            saveLabel={t('common.save')}
+            onCancel={() => setPickerOpen(false)}
             onConfirm={(selected) => {
-              const next = applyPickerConfirm(pickerMode, selected, {
-                dateKey,
-                timeText,
-              });
-              setPickerMode(null);
-              if (next) {
-                hapticSelection();
-                setValidationError(null);
-                setDateKey(next.dateKey);
-                setTimeText(next.timeText);
-              }
+              setPickerOpen(false);
+              hapticSelection();
+              setValidationError(null);
+              setDateKey(dateToDateKey(selected));
+              setTimeText(dateToTimeHHmm(selected));
             }}
           />
         )}

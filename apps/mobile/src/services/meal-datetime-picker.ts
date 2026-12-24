@@ -106,3 +106,21 @@ export function applyAndroidPickerEvent(
   }
   return applyPickerConfirm(mode, selected, current, now);
 }
+
+/**
+ * Display an internal HH:mm time in 12-hour form with AM/PM marker:
+ * zh locales "下午 6:30", others "6:30 PM". Invalid input passes through.
+ */
+export function formatTime12Hour(timeHHmm: string, locale: string): string {
+  const match = TIME_RE.exec(timeHHmm.trim());
+  if (!match) return timeHHmm;
+  const hours24 = Number(match[1]);
+  const minutes = match[2];
+  if (hours24 > 23) return timeHHmm;
+  const isPm = hours24 >= 12;
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  if (locale.toLowerCase().startsWith('zh')) {
+    return `${isPm ? '下午' : '上午'} ${hours12}:${minutes}`;
+  }
+  return `${hours12}:${minutes} ${isPm ? 'PM' : 'AM'}`;
+}

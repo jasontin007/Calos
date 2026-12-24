@@ -47,6 +47,7 @@ import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
 import { FoodItemRow } from '../../components/FoodItemRow';
 import { GlassCard } from '../../components/GlassCard';
+import { MealDateTimePicker } from '../../components/MealDateTimePicker';
 import {
   StatusBanner,
   type StatusBannerKind,
@@ -75,6 +76,12 @@ import {
   readThumbnailBase64,
   resolveThumbnailUri,
 } from '../../services/image-service';
+import {
+  applyPickerConfirm,
+  pickerMaximumDate,
+  pickerValueFromState,
+  type MealPickerMode,
+} from '../../services/meal-datetime-picker';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -244,6 +251,7 @@ export default function MealDetailScreen() {
   const [thumbValid, setThumbValid] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [showDateTime, setShowDateTime] = useState(false);
+  const [pickerMode, setPickerMode] = useState<MealPickerMode | null>(null);
   const [noteEditing, setNoteEditing] = useState(false);
   const [expandedItemIndex, setExpandedItemIndex] = useState<number | null>(null);
   const initialSnapshotRef = useRef<string | null>(null);
@@ -1091,20 +1099,25 @@ export default function MealDetailScreen() {
                         <ChevronLeft size={16} color={colors.textSecondary} />
                       </Pressable>
                       <Calendar size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={dateKey}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setDateKey(txt);
+                      <Pressable
+                        onPress={() => {
+                          hapticSelection();
+                          setPickerMode('date');
                         }}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.dateInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickDate')}
+                        style={styles.dateInput}
+                      >
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {dateKey}
+                        </Text>
+                      </Pressable>
                       <Pressable
                         hitSlop={6}
                         onPress={() => {
@@ -1141,20 +1154,25 @@ export default function MealDetailScreen() {
                         <ChevronLeft size={16} color={colors.textSecondary} />
                       </Pressable>
                       <Clock size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={timeText}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setTimeText(txt);
+                      <Pressable
+                        onPress={() => {
+                          hapticSelection();
+                          setPickerMode('time');
                         }}
-                        placeholder="HH:mm"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.timeInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickTime')}
+                        style={styles.timeInput}
+                      >
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {timeText}
+                        </Text>
+                      </Pressable>
                       <Pressable
                         hitSlop={6}
                         onPress={() => {
@@ -1441,6 +1459,33 @@ export default function MealDetailScreen() {
           </View>
           )}
         </KeyboardAvoidingView>
+        {pickerMode && (
+          <MealDateTimePicker
+            mode={pickerMode}
+            value={pickerValueFromState({ dateKey, timeText })}
+            maximumDate={pickerMaximumDate(pickerMode, { dateKey, timeText })}
+            locale={locale}
+            title={t(
+              pickerMode === 'date' ? 'mealDetail.pickDate' : 'mealDetail.pickTime',
+            )}
+            confirmLabel={t('common.confirm')}
+            cancelLabel={t('common.cancel')}
+            onCancel={() => setPickerMode(null)}
+            onConfirm={(selected) => {
+              const next = applyPickerConfirm(pickerMode, selected, {
+                dateKey,
+                timeText,
+              });
+              setPickerMode(null);
+              if (next) {
+                hapticSelection();
+                setValidationError(null);
+                setDateKey(next.dateKey);
+                setTimeText(next.timeText);
+              }
+            }}
+          />
+        )}
       </SafeAreaView>
     </View>
   );
@@ -1575,17 +1620,16 @@ const styles = StyleSheet.create({
   },
   dateInput: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   timeInput: {
     flex: 1,
+    paddingVertical: 4,
+  },
+  dateTimeValue: {
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
-    paddingVertical: 2,
   },
   mealTypesRow: {
     flexDirection: 'row',

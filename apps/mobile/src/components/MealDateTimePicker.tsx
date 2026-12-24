@@ -97,7 +97,13 @@ export function MealDateTimePicker({
   };
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal
+      transparent
+      animationType="fade"
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      onRequestClose={onCancel}
+    >
       <Pressable style={styles.backdrop} onPress={onCancel}>
         <Pressable
           style={[
@@ -263,11 +269,13 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(2, 6, 23, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.xl,
   },
   card: {
     width: '100%',
-    maxWidth: 380,
+    maxWidth: 360,
+    alignSelf: 'center',
     borderRadius: RADII.xl,
     borderWidth: StyleSheet.hairlineWidth,
     padding: SPACING.lg,

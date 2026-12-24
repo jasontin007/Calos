@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   applyAndroidPickerEvent,
@@ -158,5 +159,19 @@ describe('custom calendar date picker', () => {
     const clamped = calendarDraftToDate('2026-12-31', base, now);
     expect(dateToDateKey(clamped)).toBe('2026-12-24');
     expect(dateToTimeHHmm(clamped)).toBe('21:15');
+  });
+});
+
+describe('meal datetime picker modal presentation', () => {
+  it('fades in as a centered card, never slides up from the bottom', () => {
+    const source = readFileSync(
+      new URL('../components/MealDateTimePicker.tsx', import.meta.url),
+      'utf8',
+    );
+    expect(source).toContain('animationType="fade"');
+    expect(source).toContain('presentationStyle="overFullScreen"');
+    expect(source).not.toContain('animationType="slide"');
+    expect(source).toContain("justifyContent: 'center'");
+    expect(source).not.toContain("justifyContent: 'flex-end'");
   });
 });

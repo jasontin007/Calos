@@ -19,7 +19,8 @@ import {
   buildLabelItemDraft,
   defaultLabelPortionValue,
   formatLabelPortionLabel,
-  labelPortionChips,
+  labelPortionDisplay,
+  labelSliderSnapPoints,
   labelPortionMode,
   snapLabelPortionValue,
 } from '../services/label-portion';
@@ -51,15 +52,11 @@ function makeLabel(
 }
 
 describe('label portion helpers', () => {
-  it('package mode when net content is known: quarter/half/whole chips', () => {
+  it('package mode when net content is known: slider with snap ticks', () => {
     const label = makeLabel();
     expect(labelPortionMode(label)).toBe('package');
     expect(defaultLabelPortionValue(label)).toBe(1);
-    expect(labelPortionChips(label).map((c) => c.id)).toEqual([
-      'quarter',
-      'half',
-      'whole',
-    ]);
+    expect(labelSliderSnapPoints(label)).toEqual([0.25, 0.5, 0.75, 1]);
     const half = buildLabelItemDraft(label, 0.5, 'zh-TW');
     expect(half).toMatchObject({
       name: '燕麥餅乾',
@@ -77,7 +74,7 @@ describe('label portion helpers', () => {
     const label = makeLabel({ netContent: null, netContentUnit: null });
     expect(labelPortionMode(label)).toBe('amount');
     expect(defaultLabelPortionValue(label)).toBe(100);
-    expect(labelPortionChips(label).map((c) => c.value)).toEqual([50, 100, 200]);
+    expect(labelSliderSnapPoints(label)).toEqual([50, 100, 150, 200, 300, 400, 500]);
     const item = buildLabelItemDraft(label, 50, 'zh-TW');
     expect(item?.portionLabel).toBe('50g');
     expect(item?.baseCalories).toBe(225);
@@ -117,9 +114,53 @@ describe('label portion helpers', () => {
 
   it('snaps slider values to step and clamps to range', () => {
     const label = makeLabel();
-    expect(snapLabelPortionValue(label, 0.53)).toBe(0.55);
+    expect(snapLabelPortionValue(label, 0.6)).toBe(0.6);
+    expect(snapLabelPortionValue(label, 0.53)).toBe(0.53);
     expect(snapLabelPortionValue(label, 2)).toBe(1);
     expect(snapLabelPortionValue(label, 0)).toBe(0.05);
+  });
+
+  it('lightly magnetises to common portions without blocking free sliding', () => {
+    const label = makeLabel();
+    // Within threshold of 50% / 25% / 75% ticks.
+    expect(snapLabelPortionValue(label, 0.48)).toBe(0.5);
+    expect(snapLabelPortionValue(label, 0.27)).toBe(0.25);
+    expect(snapLabelPortionValue(label, 0.73)).toBe(0.75);
+    // Outside threshold: free value kept (1% steps).
+    expect(snapLabelPortionValue(label, 0.42)).toBe(0.42);
+    expect(snapLabelPortionValue(label, 0.63)).toBe(0.63);
+    // Amount mode magnets to 100g etc.
+    const amount = makeLabel({ netContent: null, netContentUnit: null });
+    expect(snapLabelPortionValue(amount, 97)).toBe(100);
+    expect(snapLabelPortionValue(amount, 130)).toBe(130);
+  });
+
+  it('live display shows percent plus corresponding amount in every mode', () => {
+    const pkg = makeLabel();
+    expect(labelPortionDisplay(pkg, 0.5, 'zh-TW')).toEqual({
+      percent: 50,
+      amountText: '100g',
+    });
+    expect(labelPortionDisplay(pkg, 0.37, 'en')).toEqual({
+      percent: 37,
+      amountText: '74g',
+    });
+    const amount = makeLabel({ netContent: null, netContentUnit: null });
+    expect(labelPortionDisplay(amount, 150, 'zh-TW')).toEqual({
+      percent: 150,
+      amountText: '150g',
+    });
+    const servings = makeLabel({
+      basis: 'per_serving',
+      servingSize: 30,
+      servingUnit: 'g',
+      netContent: null,
+      netContentUnit: null,
+    });
+    expect(labelPortionDisplay(servings, 1.5, 'zh-TW')).toEqual({
+      percent: 150,
+      amountText: '1.5 份（45g）',
+    });
   });
 });
 

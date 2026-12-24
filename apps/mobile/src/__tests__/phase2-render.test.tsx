@@ -461,9 +461,10 @@ describe('Phase 2 React 19.3.0 Capture & Review verification', () => {
     expect(markup).toContain('review.label.convertedNote');
     expect(markup).toContain('review.label.title');
     expect(markup).toContain('review.label.basisPer100g');
-    expect(markup).toContain('review.label.quarter');
-    expect(markup).toContain('review.label.half');
-    expect(markup).toContain('review.label.whole');
+    // Slider-only portion picker: live percent readout, no portion chips.
+    expect(markup).toContain('100%');
+    expect(markup).toContain('200g');
+    expect(markup).not.toContain('review.label.quarter');
     expect(markup).toContain('common.sugar');
     expect(markup).toContain('36g');
     expect(markup).toContain('common.sodium');

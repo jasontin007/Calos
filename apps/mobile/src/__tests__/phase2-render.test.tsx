@@ -362,7 +362,8 @@ describe('Phase 2 React 19.3.0 Capture & Review verification', () => {
 
     expect(lightMarkup).toContain('capture.title');
     expect(lightMarkup).toContain('capture.modePhoto');
-    expect(lightMarkup).toContain('capture.modeLabel');
+    expect(lightMarkup).not.toContain('capture.modeLabel');
+    expect(lightMarkup).toContain('capture.photoHint');
     expect(lightMarkup).toContain('capture.modeText');
     expect(lightMarkup).toContain('capture.quickChips.skinless');
     expect(lightMarkup).toContain('capture.analyzeBtn');
@@ -412,6 +413,7 @@ describe('Phase 2 React 19.3.0 Capture & Review verification', () => {
       aiConfidence: 'high',
       aiCategory: 'packaged',
       label: {
+        resultType: 'label',
         status: 'ok',
         sourceKind: 'photo_label',
         productName: '燕麥餅乾',

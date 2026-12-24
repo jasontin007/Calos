@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   applyAndroidPickerEvent,
   applyPickerConfirm,
+  buildCalendarMonth,
+  canGoNextMonth,
+  formatMonthTitle,
   clampDraftToMaximum,
   dateFromTimeWheel,
   dateToDateKey,
@@ -11,9 +14,13 @@ import {
   pickerLocale,
   pickerMaximumDate,
   pickerValueFromState,
+  sheetDraftChanged,
+  sheetDraftToDate,
+  shiftMonth,
   timeWheelFromDate,
   wheelHour24,
   wheelIndexFromOffset,
+  weekdayLabels,
   wheelOffsetForIndex,
 } from '../services/meal-datetime-picker';
 
@@ -169,3 +176,53 @@ describe('meal datetime picker helpers', () => {
   });
 });
 
+
+describe('bottom sheet calendar', () => {
+  it('builds month grid with weekday offset and future days disabled', () => {
+    // Dec 2026: 1st is a Tuesday (offset 2), 31 days; now = Dec 24.
+    const cells = buildCalendarMonth(2026, 11, '2026-12-20', now);
+    expect(cells.slice(0, 2)).toEqual([null, null]);
+    expect(cells).toHaveLength(2 + 31);
+    const day20 = cells.find((c) => c?.day === 20);
+    expect(day20).toMatchObject({ dateKey: '2026-12-20', isSelected: true, disabled: false });
+    expect(cells.find((c) => c?.day === 24)).toMatchObject({ isToday: true, disabled: false });
+    expect(cells.find((c) => c?.day === 25)).toMatchObject({ disabled: true });
+    expect(cells.find((c) => c?.day === 31)).toMatchObject({ disabled: true });
+  });
+
+  it('handles February leap years and past months fully enabled', () => {
+    const feb = buildCalendarMonth(2028, 1, '2028-02-29', new Date(2028, 2, 1));
+    expect(feb.filter(Boolean)).toHaveLength(29);
+    expect(feb.every((c) => c === null || !c.disabled)).toBe(true);
+  });
+
+  it('shifts months across years and blocks future month navigation', () => {
+    expect(shiftMonth(2026, 0, -1)).toEqual({ year: 2025, monthIndex: 11 });
+    expect(shiftMonth(2026, 11, 1)).toEqual({ year: 2027, monthIndex: 0 });
+    expect(canGoNextMonth(2026, 10, now)).toBe(true);
+    expect(canGoNextMonth(2026, 11, now)).toBe(false);
+    expect(canGoNextMonth(2027, 0, now)).toBe(false);
+  });
+
+  it('formats month title and weekday labels by locale', () => {
+    expect(formatMonthTitle(2026, 11, 'zh-TW')).toBe('2026年12月');
+    expect(formatMonthTitle(2026, 11, 'en')).toContain('December');
+    expect(weekdayLabels('zh-TW')).toEqual(['日', '一', '二', '三', '四', '五', '六']);
+    expect(weekdayLabels('en')).toHaveLength(7);
+  });
+
+  it('sheet draft save combines day and wheel, clamping future time today', () => {
+    const saved = sheetDraftToDate('2026-12-20', { period: 'pm', hour12: 9, minute: 15 }, now);
+    expect(dateToDateKey(saved)).toBe('2026-12-20');
+    expect(dateToTimeHHmm(saved)).toBe('21:15');
+    const clamped = sheetDraftToDate('2026-12-24', { period: 'pm', hour12: 11, minute: 59 }, now);
+    expect(dateToTimeHHmm(clamped)).toBe('18:30');
+  });
+
+  it('detects draft changes for X-to-save header switch', () => {
+    const initial = new Date(2026, 11, 20, 21, 15);
+    expect(sheetDraftChanged(initial, '2026-12-20', { period: 'pm', hour12: 9, minute: 15 })).toBe(false);
+    expect(sheetDraftChanged(initial, '2026-12-19', { period: 'pm', hour12: 9, minute: 15 })).toBe(true);
+    expect(sheetDraftChanged(initial, '2026-12-20', { period: 'pm', hour12: 9, minute: 16 })).toBe(true);
+  });
+});

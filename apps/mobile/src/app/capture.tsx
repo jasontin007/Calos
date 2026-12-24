@@ -35,7 +35,6 @@ import {
   Image as ImageIcon,
   PenLine,
   RotateCcw,
-  ScanBarcode,
   Sparkles,
   Zap,
   ZapOff,
@@ -52,7 +51,6 @@ import { GlassCard } from '../components/GlassCard';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import {
   ApiClientError,
-  analyzeLabel,
   analyzePhoto,
   analyzeText,
 } from '../services/api-client';
@@ -78,9 +76,9 @@ import {
 import { useTheme } from '../theme/ThemeProvider';
 import { BENTO_SPRING_SNAPPY, RADII, SPACING } from '../theme/tokens';
 
-type CaptureMode = 'photo' | 'label' | 'text';
+type CaptureMode = 'photo' | 'text';
 
-const CAPTURE_MODES: readonly CaptureMode[] = ['photo', 'label', 'text'];
+const CAPTURE_MODES: readonly CaptureMode[] = ['photo', 'text'];
 
 function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
   switch (error.code) {
@@ -393,7 +391,7 @@ export default function CaptureScreen() {
 
     setBannerError(null);
 
-    if (mode === 'photo' || mode === 'label') {
+    if (mode === 'photo') {
       if (!capturedUri) {
         return;
       }
@@ -411,18 +409,21 @@ export default function CaptureScreen() {
           locale,
         };
 
-        if (mode === 'label') {
-          const label = await analyzeLabel({ apiBaseUrl, deviceId }, payload);
-          if (label.status === 'unclear') {
+        // Unified photo analysis: backend auto-detects a nutrition
+        // label and returns the label branch, otherwise food estimate.
+        const response = await analyzePhoto({ apiBaseUrl, deviceId }, payload);
+
+        if (response.resultType === 'label') {
+          if (response.status === 'unclear') {
             await cleanupTempImage(preparedTempUri);
             // No invented numbers: prompt a retake or text entry instead.
             setBannerError({
               kind: 'label_unclear',
-              detail: label.notes ?? null,
+              detail: response.notes ?? null,
             });
             return;
           }
-          navigateToReviewWithLabel(label, {
+          navigateToReviewWithLabel(response, {
             tempPhotoUri: prepared.tempUri,
             aiImageBase64: prepared.base64,
             aiImageMimeType: prepared.mimeType,
@@ -430,8 +431,6 @@ export default function CaptureScreen() {
           });
           return;
         }
-
-        const response = await analyzePhoto({ apiBaseUrl, deviceId }, payload);
 
         if (response.status === 'not_food') {
           await cleanupTempImage(preparedTempUri);
@@ -618,17 +617,11 @@ export default function CaptureScreen() {
                   {CAPTURE_MODES.map((captureMode) => {
                     const active = mode === captureMode;
                     const ModeIcon =
-                      captureMode === 'photo'
-                        ? Camera
-                        : captureMode === 'label'
-                          ? ScanBarcode
-                          : Sparkles;
+                      captureMode === 'photo' ? Camera : Sparkles;
                     const labelKey =
                       captureMode === 'photo'
                         ? 'capture.modePhoto'
-                        : captureMode === 'label'
-                          ? 'capture.modeLabel'
-                          : 'capture.modeText';
+                        : 'capture.modeText';
                     return (
                       <Pressable
                         key={captureMode}
@@ -1036,24 +1029,18 @@ export default function CaptureScreen() {
 
                     <BentoEntrance index={1}>
                       <GlassCard radius={RADII.xl} contentStyle={styles.noteCard}>
-                        {mode === 'label' && (
-                          <Text
-                            style={[
-                              styles.labelHintText,
-                              { color: colors.textSecondary },
-                            ]}
-                          >
-                            {t('capture.labelHint')}
-                          </Text>
-                        )}
+                        <Text
+                          style={[
+                            styles.labelHintText,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {t('capture.photoHint')}
+                        </Text>
                         <TextInput
                           value={note}
                           onChangeText={setNote}
-                          placeholder={
-                            mode === 'label'
-                              ? t('capture.labelNotePlaceholder')
-                              : t('capture.notePlaceholder')
-                          }
+                          placeholder={t('capture.notePlaceholder')}
                           placeholderTextColor={colors.textSecondary}
                           maxLength={500}
                           style={[
@@ -1066,7 +1053,6 @@ export default function CaptureScreen() {
                           ]}
                         />
 
-                        {mode === 'photo' && (
                         <View style={styles.chipsWrap}>
                           {quickChips.map((chip) => {
                             const active = hasQuickChip(note, chip);
@@ -1106,7 +1092,6 @@ export default function CaptureScreen() {
                             );
                           })}
                         </View>
-                        )}
                       </GlassCard>
                     </BentoEntrance>
                   </View>
@@ -1219,9 +1204,7 @@ export default function CaptureScreen() {
                       { color: colors.textInverse },
                     ]}
                   >
-                    {mode === 'label'
-                      ? t('capture.labelAnalyzeBtn')
-                      : t('capture.analyzeBtn')}
+                    {t('capture.analyzeBtn')}
                   </Text>
                 </LinearGradient>
               ) : (
@@ -1243,12 +1226,8 @@ export default function CaptureScreen() {
                     ]}
                   >
                     {isAnalyzing
-                      ? mode === 'label'
-                        ? t('capture.labelAnalyzing')
-                        : t('capture.analyzing')
-                      : mode === 'label'
-                        ? t('capture.labelAnalyzeBtn')
-                        : t('capture.analyzeBtn')}
+                      ? t('capture.analyzing')
+                      : t('capture.analyzeBtn')}
                   </Text>
                 </View>
               )}

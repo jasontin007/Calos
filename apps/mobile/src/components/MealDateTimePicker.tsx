@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,34 +9,37 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import DateTimePicker, {
-  type DateTimePickerEvent,
-} from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADII, SPACING } from '../theme/tokens';
 import {
-  clampDraftToMaximum,
+  buildCalendarMonth,
+  canGoNextMonth,
   dateFromTimeWheel,
+  dateToDateKey,
+  dateToTimeHHmm,
   dayPeriodLabels,
-  pickerLocale,
+  formatMonthTitle,
+  formatTime12Hour,
+  sheetDraftChanged,
+  sheetDraftToDate,
+  shiftMonth,
   timeWheelFromDate,
+  weekdayLabels,
   wheelIndexFromOffset,
   wheelOffsetForIndex,
   type DayPeriod,
-  type MealPickerMode,
   type TimeWheelValue,
 } from '../services/meal-datetime-picker';
 
 export interface MealDateTimePickerProps {
-  mode: MealPickerMode;
-  /** Initial value when the picker opens. */
+  /** Initial value when the sheet opens. */
   value: Date;
-  maximumDate?: Date;
   locale: string;
   title: string;
-  confirmLabel: string;
-  cancelLabel: string;
+  timeLabel: string;
+  saveLabel: string;
   /** Called with the confirmed value; never called on cancel. */
   onConfirm: (selected: Date) => void;
   onCancel: () => void;
@@ -144,15 +146,16 @@ function WheelColumn({
  * The native iOS spinner cannot show exactly 上午/下午： zh locales split
  * the day into several periods （凌晨/清晨/中午/晚上） and en-US shows
  * AM/PM, so the wheel is built here to look native with Chinese labels.
- * Used on both platforms for a consistent feel.
  */
 function TimeWheel({
   value,
   locale,
+  fadeColor,
   onChange,
 }: {
   value: TimeWheelValue;
   locale: string;
+  fadeColor: string;
   onChange: (next: TimeWheelValue) => void;
 }) {
   const { colors } = useTheme();
@@ -201,12 +204,12 @@ function TimeWheel({
       </View>
       <LinearGradient
         pointerEvents="none"
-        colors={[colors.bgSurface, 'transparent']}
+        colors={[fadeColor, 'transparent']}
         style={[styles.wheelFade, styles.wheelFadeTop]}
       />
       <LinearGradient
         pointerEvents="none"
-        colors={['transparent', colors.bgSurface]}
+        colors={['transparent', fadeColor]}
         style={[styles.wheelFade, styles.wheelFadeBottom]}
       />
     </View>
@@ -214,106 +217,222 @@ function TimeWheel({
 }
 
 /**
- * Date/time picker.
- * Date: native — iOS modal inline mini calendar, Android native dialog.
- * Time: custom 上午/下午 wheel in a modal card on both platforms, with
- * explicit cancel/confirm (cancel leaves the value untouched; confirm
- * clamps to maximumDate so today cannot pick a future time).
+ * Meal date/time bottom sheet (bookkeeping-app style): mini calendar with
+ * month arrows, a time row with a capsule, and tapping the capsule floats
+ * the time wheel over the calendar. Draft only — the header button is X
+ * (cancel) until something changes, then it becomes Save; backdrop/X
+ * discard, Save confirms (clamped so today cannot be in the future).
  * Mount only while open so the draft resets from `value` each time.
  */
 export function MealDateTimePicker({
-  mode,
   value,
-  maximumDate,
   locale,
   title,
-  confirmLabel,
-  cancelLabel,
+  timeLabel,
+  saveLabel,
   onConfirm,
   onCancel,
 }: MealDateTimePickerProps) {
-  const { colors, isDark } = useTheme();
-  const [draft, setDraft] = useState<Date>(value);
+  const { colors } = useTheme();
+  const [draftDateKey, setDraftDateKey] = useState(() => dateToDateKey(value));
   const [wheel, setWheel] = useState<TimeWheelValue>(() => timeWheelFromDate(value));
+  const [viewMonth, setViewMonth] = useState(() => ({
+    year: value.getFullYear(),
+    monthIndex: value.getMonth(),
+  }));
+  const [wheelOpen, setWheelOpen] = useState(false);
 
-  if (Platform.OS === 'android' && mode === 'date') {
-    return (
-      <DateTimePicker
-        value={value}
-        mode="date"
-        display="default"
-        locale={pickerLocale(mode, locale)}
-        maximumDate={maximumDate}
-        onChange={(event: DateTimePickerEvent, selected?: Date) => {
-          if (event.type === 'set' && selected) {
-            onConfirm(selected);
-          } else {
-            onCancel();
-          }
-        }}
-      />
-    );
-  }
+  const changed = sheetDraftChanged(value, draftDateKey, wheel);
+  const cells = buildCalendarMonth(
+    viewMonth.year,
+    viewMonth.monthIndex,
+    draftDateKey,
+  );
+  const nextEnabled = canGoNextMonth(viewMonth.year, viewMonth.monthIndex);
+  const capsuleText = formatTime12Hour(
+    dateToTimeHHmm(dateFromTimeWheel(value, wheel)),
+    locale,
+  );
 
-  const confirm = () => {
-    const selected =
-      mode === 'time' ? dateFromTimeWheel(value, wheel) : draft;
-    onConfirm(clampDraftToMaximum(selected, maximumDate));
-  };
+  const save = () => onConfirm(sheetDraftToDate(draftDateKey, wheel));
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal transparent animationType="slide" onRequestClose={onCancel}>
       <Pressable style={styles.backdrop} onPress={onCancel}>
         <Pressable
           style={[
-            styles.card,
+            styles.sheet,
             { backgroundColor: colors.bgSurface, borderColor: colors.borderSubtle },
           ]}
-          onPress={() => {}}
+          onPress={() => setWheelOpen(false)}
         >
-          <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
-          {mode === 'time' ? (
-            <TimeWheel value={wheel} locale={locale} onChange={setWheel} />
-          ) : (
-            <DateTimePicker
-              value={draft}
-              mode="date"
-              display="inline"
-              maximumDate={maximumDate}
-              locale={pickerLocale(mode, locale)}
-              themeVariant={isDark ? 'dark' : 'light'}
-              accentColor={colors.brandPrimary}
-              onChange={(_event: DateTimePickerEvent, selected?: Date) => {
-                if (selected) {
-                  setDraft(selected);
-                }
-              }}
-              style={styles.picker}
-            />
-          )}
-          <View style={styles.actions}>
-            <Pressable
-              onPress={onCancel}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.actionBtn,
-                { backgroundColor: colors.bgSubtle, opacity: pressed ? 0.7 : 1 },
-              ]}
-            >
-              <Text style={[styles.actionText, { color: colors.textSecondary }]}>
-                {cancelLabel}
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
+            {changed ? (
+              <Pressable
+                onPress={save}
+                accessibilityRole="button"
+                accessibilityLabel={saveLabel}
+                style={({ pressed }) => [
+                  styles.saveBtn,
+                  { backgroundColor: colors.brandPrimary, opacity: pressed ? 0.85 : 1 },
+                ]}
+              >
+                <Text style={[styles.saveText, { color: colors.textInverse }]}>
+                  {saveLabel}
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={onCancel}
+                accessibilityRole="button"
+                accessibilityLabel="close"
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  { backgroundColor: colors.bgSubtle, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <X size={16} color={colors.textSecondary} />
+              </Pressable>
+            )}
+          </View>
+
+          <View style={styles.calendarWrap}>
+            <View style={styles.monthHeader}>
+              <Text style={[styles.monthTitle, { color: colors.textPrimary }]}>
+                {formatMonthTitle(viewMonth.year, viewMonth.monthIndex, locale)}
               </Text>
-            </Pressable>
+              <View style={styles.monthArrows}>
+                <Pressable
+                  onPress={() =>
+                    setViewMonth((m) => shiftMonth(m.year, m.monthIndex, -1))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="previous month"
+                  hitSlop={8}
+                  style={styles.arrowBtn}
+                >
+                  <ChevronLeft size={20} color={colors.textSecondary} />
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    nextEnabled &&
+                    setViewMonth((m) => shiftMonth(m.year, m.monthIndex, 1))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="next month"
+                  accessibilityState={{ disabled: !nextEnabled }}
+                  hitSlop={8}
+                  style={[styles.arrowBtn, { opacity: nextEnabled ? 1 : 0.3 }]}
+                >
+                  <ChevronRight size={20} color={colors.textSecondary} />
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.weekRow}>
+              {weekdayLabels(locale).map((label, i) => (
+                <Text
+                  key={`${label}-${i}`}
+                  style={[styles.weekLabel, { color: colors.textSecondary }]}
+                >
+                  {label}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.grid}>
+              {cells.map((cell, i) =>
+                cell === null ? (
+                  <View key={`pad-${i}`} style={styles.cell} />
+                ) : (
+                  <Pressable
+                    key={cell.dateKey}
+                    disabled={cell.disabled}
+                    onPress={() => { setDraftDateKey(cell.dateKey); setWheelOpen(false); }}
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      selected: cell.isSelected,
+                      disabled: cell.disabled,
+                    }}
+                    accessibilityLabel={cell.dateKey}
+                    style={styles.cell}
+                  >
+                    <View
+                      style={[
+                        styles.dayCircle,
+                        cell.isSelected && { backgroundColor: colors.brandPrimary },
+                        !cell.isSelected &&
+                          cell.isToday && {
+                            borderWidth: 1.5,
+                            borderColor: colors.brandPrimary,
+                          },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dayText,
+                          {
+                            color: cell.isSelected
+                              ? colors.textInverse
+                              : colors.textPrimary,
+                            opacity: cell.disabled ? 0.3 : 1,
+                            fontWeight: cell.isSelected || cell.isToday ? '700' : '400',
+                          },
+                        ]}
+                      >
+                        {cell.day}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ),
+              )}
+            </View>
+
+            {wheelOpen && (
+              <Pressable
+                style={[
+                  styles.wheelOverlay,
+                  {
+                    backgroundColor: colors.glassSurfaceStrong,
+                    borderColor: colors.glassBorder,
+                    shadowColor: colors.glassShadow,
+                  },
+                ]}
+                onPress={() => {}}
+              >
+                <TimeWheel
+                  value={wheel}
+                  locale={locale}
+                  fadeColor={colors.bgSurface}
+                  onChange={setWheel}
+                />
+              </Pressable>
+            )}
+          </View>
+
+          <View style={[styles.timeRow, { borderTopColor: colors.borderSubtle }]}>
+            <Text style={[styles.timeLabel, { color: colors.textPrimary }]}>
+              {timeLabel}
+            </Text>
             <Pressable
-              onPress={confirm}
+              onPress={() => setWheelOpen((open) => !open)}
               accessibilityRole="button"
+              accessibilityLabel={`${timeLabel} ${capsuleText}`}
+              accessibilityState={{ expanded: wheelOpen }}
               style={({ pressed }) => [
-                styles.actionBtn,
-                { backgroundColor: colors.brandPrimary, opacity: pressed ? 0.85 : 1 },
+                styles.capsule,
+                {
+                  backgroundColor: wheelOpen
+                    ? colors.brandPrimarySoft
+                    : colors.bgSubtle,
+                  opacity: pressed ? 0.8 : 1,
+                },
               ]}
             >
-              <Text style={[styles.actionText, { color: colors.textInverse }]}>
-                {confirmLabel}
+              <Text style={[styles.capsuleText, { color: colors.textPrimary }]}>
+                {capsuleText}
               </Text>
             </Pressable>
           </View>
@@ -327,26 +446,125 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(2, 6, 23, 0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: SPACING.lg,
+    justifyContent: 'flex-end',
   },
-  card: {
-    width: '100%',
-    maxWidth: 380,
-    borderRadius: RADII.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: SPACING.lg,
+  sheet: {
+    borderTopLeftRadius: RADII.xl,
+    borderTopRightRadius: RADII.xl,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.lg,
+    paddingBottom: SPACING.xxl,
     gap: SPACING.md,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 36,
+  },
   title: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  saveBtn: {
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+  },
+  saveText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calendarWrap: {
+    position: 'relative',
+  },
+  monthHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.sm,
+  },
+  monthTitle: {
     fontSize: 16,
     fontWeight: '700',
-    textAlign: 'center',
   },
-  picker: {
-    alignSelf: 'center',
-    width: '100%',
+  monthArrows: {
+    flexDirection: 'row',
+    gap: SPACING.md,
+  },
+  arrowBtn: {
+    padding: 4,
+  },
+  weekRow: {
+    flexDirection: 'row',
+    marginBottom: 4,
+  },
+  weekLabel: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  cell: {
+    width: `${100 / 7}%`,
+    alignItems: 'center',
+    paddingVertical: 3,
+  },
+  dayCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayText: {
+    fontSize: 15,
+  },
+  wheelOverlay: {
+    position: 'absolute',
+    left: SPACING.lg,
+    right: SPACING.lg,
+    top: '18%',
+    borderRadius: RADII.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 1,
+    shadowRadius: 24,
+    elevation: 12,
+  },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: SPACING.md,
+  },
+  timeLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  capsule: {
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  capsuleText: {
+    fontSize: 15,
+    fontWeight: '700',
   },
   wheelWrap: {
     height: WHEEL_HEIGHT,
@@ -385,19 +603,5 @@ const styles = StyleSheet.create({
   },
   wheelFadeBottom: {
     bottom: 0,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  actionBtn: {
-    flex: 1,
-    borderRadius: RADII.lg,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  actionText: {
-    fontSize: 15,
-    fontWeight: '700',
   },
 });

@@ -33,7 +33,7 @@ export function dateToTimeHHmm(date: Date): string {
   return `${hh}:${mm}`;
 }
 
-/** Build the Date handed to the native picker from the current edit state. */
+/** Build the Date handed to the picker from the current edit state. */
 export function pickerValueFromState(
   state: MealDateTimeState,
   now: Date = new Date(),
@@ -67,7 +67,8 @@ export function pickerMaximumDate(
 /**
  * Apply a confirmed picker value. Returns the next edit state, or null when
  * nothing should change (dismissed/cancelled, or no value supplied).
- * Future dates are clamped back to today.
+ * Future dates are clamped back to today, and a time later than now on a
+ * meal dated today is clamped back to now.
  */
 export function applyPickerConfirm(
   mode: MealPickerMode,
@@ -108,61 +109,13 @@ export function applyAndroidPickerEvent(
 }
 
 /**
- * Locale handed to the native date picker: follows the app language so the
- * calendar stays localised. Time mode no longer uses the native picker —
- * zh locales give iOS several day-period segments （凌晨/清晨/上午/中午/
- * 下午/晚上） and en-US shows AM/PM, so the time wheel is custom-built to
- * show exactly 上午/下午 (see TimeWheelValue below).
+ * Locale handed to the native time picker. The native iOS spinner is used
+ * with AM/PM (is24Hour=false), so time mode pins en-US: zh locales would
+ * split the day into several periods （凌晨/清晨/上午/中午/下午/晚上）.
+ * Date mode uses the custom calendar, which follows the app language.
  */
 export function pickerLocale(mode: MealPickerMode, appLocale: string): string {
-  void mode;
-  return appLocale;
-}
-
-export type DayPeriod = 'am' | 'pm';
-
-/** Draft value of the custom three-column time wheel. */
-export interface TimeWheelValue {
-  period: DayPeriod;
-  /** 1–12 */
-  hour12: number;
-  /** 0–59 */
-  minute: number;
-}
-
-/** Day-period column labels: zh 上午/下午， others AM/PM. Exactly two. */
-export function dayPeriodLabels(locale: string): [string, string] {
-  return locale.toLowerCase().startsWith('zh') ? ['上午', '下午'] : ['AM', 'PM'];
-}
-
-/** 12-hour wheel hour to 24-hour: 上午12→0, 下午12→12, 下午6→18. */
-export function wheelHour24(period: DayPeriod, hour12: number): number {
-  const h = ((Math.trunc(hour12) - 1) % 12 + 12) % 12 + 1;
-  if (period === 'am') return h === 12 ? 0 : h;
-  return h === 12 ? 12 : h + 12;
-}
-
-export function timeWheelFromDate(date: Date): TimeWheelValue {
-  const hours24 = date.getHours();
-  return {
-    period: hours24 >= 12 ? 'pm' : 'am',
-    hour12: hours24 % 12 === 0 ? 12 : hours24 % 12,
-    minute: date.getMinutes(),
-  };
-}
-
-/** Apply a wheel draft onto the base date, keeping its calendar day. */
-export function dateFromTimeWheel(base: Date, wheel: TimeWheelValue): Date {
-  const minute = Math.min(59, Math.max(0, Math.trunc(wheel.minute)));
-  return new Date(
-    base.getFullYear(),
-    base.getMonth(),
-    base.getDate(),
-    wheelHour24(wheel.period, wheel.hour12),
-    minute,
-    0,
-    0,
-  );
+  return mode === 'time' ? 'en-US' : appLocale;
 }
 
 /** Clamp a confirmed draft to the maximum selectable moment, if any. */
@@ -171,22 +124,6 @@ export function clampDraftToMaximum(draft: Date, maximumDate?: Date): Date {
     return new Date(maximumDate.getTime());
   }
   return draft;
-}
-
-/** Scroll offset that centres wheel row `index`. */
-export function wheelOffsetForIndex(index: number, itemHeight: number): number {
-  return index * itemHeight;
-}
-
-/** Nearest wheel row index for a scroll offset, clamped to the column. */
-export function wheelIndexFromOffset(
-  offset: number,
-  itemHeight: number,
-  count: number,
-): number {
-  if (count <= 0 || itemHeight <= 0) return 0;
-  const index = Math.round(offset / itemHeight);
-  return Math.min(count - 1, Math.max(0, index));
 }
 
 /**
@@ -289,26 +226,25 @@ export function weekdayLabels(locale: string): string[] {
 }
 
 /**
- * Combine the sheet draft (picked day + wheel time) into the confirmed
- * moment, clamped so a meal dated today cannot be saved in the future.
+ * Combine a calendar draft day with the base moment's time of day, so
+ * confirming the date picker never touches the meal time. Future days
+ * clamp back to today.
  */
-export function sheetDraftToDate(
+export function calendarDraftToDate(
   dateKey: string,
-  wheel: TimeWheelValue,
+  base: Date,
   now: Date = new Date(),
 ): Date {
-  const base = pickerValueFromState({ dateKey, timeText: '00:00' }, now);
-  return clampDraftToMaximum(dateFromTimeWheel(base, wheel), now);
-}
-
-/** Whether the sheet draft differs from the value it opened with. */
-export function sheetDraftChanged(
-  initial: Date,
-  dateKey: string,
-  wheel: TimeWheelValue,
-): boolean {
-  return (
-    dateKey !== dateToDateKey(initial) ||
-    dateToTimeHHmm(dateFromTimeWheel(initial, wheel)) !== dateToTimeHHmm(initial)
+  const picked = pickerValueFromState(
+    { dateKey, timeText: dateToTimeHHmm(base) },
+    now,
   );
+  const todayKey = dateToDateKey(now);
+  if (dateToDateKey(picked) > todayKey) {
+    return pickerValueFromState(
+      { dateKey: todayKey, timeText: dateToTimeHHmm(base) },
+      now,
+    );
+  }
+  return picked;
 }

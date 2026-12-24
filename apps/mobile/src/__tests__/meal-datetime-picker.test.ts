@@ -153,3 +153,43 @@ describe('meal datetime picker modal presentation', () => {
     expect(pickerLocale('time', 'zh-TW')).toBe('en-US');
   });
 });
+
+describe('review screen date/time picker', () => {
+  it('uses the same MealDateTimePicker as meal detail, no text/stepper entry', () => {
+    const source = readFileSync(
+      new URL('../app/review.tsx', import.meta.url),
+      'utf8',
+    );
+    expect(source).toContain('<MealDateTimePicker');
+    expect(source).toContain("setPickerMode('date')");
+    expect(source).toContain("setPickerMode('time')");
+    expect(source).toContain('applyPickerConfirm(pickerMode, selected');
+    expect(source).toContain('pickerMaximumDate(pickerMode');
+    expect(source).toContain('formatTime12Hour(timeText, locale)');
+    // Old free-text date/time entry and steppers are gone.
+    expect(source).not.toContain('shiftDateKey');
+    expect(source).not.toContain('shiftTimeHHmm');
+    expect(source).not.toContain('placeholder="YYYY-MM-DD"');
+    expect(source).not.toContain('placeholder="HH:mm"');
+  });
+
+  it('confirmed review date/time flows into save state unchanged', () => {
+    // Review save reads dateKey/timeText state; picker confirm is the only
+    // writer now, and it must keep the untouched field intact.
+    const start = { dateKey: '2026-12-24', timeText: '18:30' };
+    const afterDate = applyPickerConfirm(
+      'date',
+      new Date(2026, 11, 20, 18, 30),
+      start,
+      now,
+    );
+    expect(afterDate).toEqual({ dateKey: '2026-12-20', timeText: '18:30' });
+    const afterTime = applyPickerConfirm(
+      'time',
+      new Date(2026, 11, 20, 21, 15),
+      afterDate ?? start,
+      now,
+    );
+    expect(afterTime).toEqual({ dateKey: '2026-12-20', timeText: '21:15' });
+  });
+});

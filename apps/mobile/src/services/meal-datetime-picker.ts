@@ -108,6 +108,18 @@ export function applyAndroidPickerEvent(
 }
 
 /**
+ * Locale handed to the native picker.
+ * Date mode follows the app language so the calendar stays localised.
+ * Time mode is pinned to en-US: zh locales give iOS several day-period
+ * segments （凌晨/清晨/上午/中午/下午/晚上） on the spinner wheel, while
+ * en-US has exactly two (AM/PM). The wheel therefore shows AM/PM; the
+ * app's own display text stays 上午/下午 via formatTime12Hour.
+ */
+export function pickerLocale(mode: MealPickerMode, appLocale: string): string {
+  return mode === 'time' ? 'en-US' : appLocale;
+}
+
+/**
  * Display an internal HH:mm time in 12-hour form with AM/PM marker:
  * zh locales "下午 6:30", others "6:30 PM". Invalid input passes through.
  */

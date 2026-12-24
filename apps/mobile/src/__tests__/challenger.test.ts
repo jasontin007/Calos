@@ -331,6 +331,8 @@ describe('Calos Mobile empirical challenger probes', () => {
         totalProteinG: 30.5,
         totalCarbsG: 35,
         totalFatG: 21.3,
+        totalSugarG: null,
+        totalSodiumMg: null,
         aiConfidence: 'high',
         isFavorite: false,
         createdAt: '2026-04-12T12:30:00.000Z',
@@ -347,6 +349,8 @@ describe('Calos Mobile empirical challenger probes', () => {
             baseProteinG: 20,
             baseCarbsG: 2,
             baseFatG: 12,
+            baseSugarG: null,
+            baseSodiumMg: null,
             sortOrder: 0,
           },
         ],
@@ -364,6 +368,8 @@ describe('Calos Mobile empirical challenger probes', () => {
         totalProteinG: 20,
         totalCarbsG: 40,
         totalFatG: 10,
+        totalSugarG: null,
+        totalSodiumMg: null,
         aiConfidence: null,
         isFavorite: false,
         createdAt: '2026-04-12T19:00:00.000Z',
@@ -391,6 +397,8 @@ describe('Calos Mobile empirical challenger probes', () => {
       '30',
       '3',
       '18',
+      '',
+      '',
       '備註：去皮,\n"少飯"',
     ]);
 
@@ -406,6 +414,8 @@ describe('Calos Mobile empirical challenger probes', () => {
       '20',
       '40',
       '10',
+      '',
+      '',
       '',
     ]);
   });

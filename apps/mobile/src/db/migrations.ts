@@ -1,6 +1,6 @@
 import type { DbClient } from './client';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 const SCHEMA_V1_DDL = `
 CREATE TABLE IF NOT EXISTS user_profile (
@@ -116,7 +116,22 @@ export async function runMigrations(db: DbClient): Promise<void> {
          VALUES ('breakfast', 0, 8, 30, NULL), ('lunch', 0, 12, 30, NULL), ('dinner', 0, 18, 30, NULL);`
       );
 
-      await db.execAsync(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+      await db.execAsync('PRAGMA user_version = 1;');
+    });
+  }
+
+  if (currentVersion < 2) {
+    // Phase B label OCR: sugar/sodium transcribed from nutrition labels.
+    // Nullable with no default — existing records stay NULL (unknown),
+    // never 0, so statistics do not treat them as zero intake.
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE meals ADD COLUMN total_sugar_g REAL;
+        ALTER TABLE meals ADD COLUMN total_sodium_mg REAL;
+        ALTER TABLE meal_items ADD COLUMN base_sugar_g REAL;
+        ALTER TABLE meal_items ADD COLUMN base_sodium_mg REAL;
+      `);
+      await db.execAsync('PRAGMA user_version = 2;');
     });
   }
 }

@@ -49,6 +49,9 @@ vi.mock('react-native', () => {
       select: <T,>(spec: { ios?: T; android?: T; default?: T }): T | undefined =>
         spec.ios ?? spec.default,
     },
+    PanResponder: {
+      create: () => ({ panHandlers: {} }),
+    },
     StyleSheet: {
       create: <T extends Record<string, unknown>>(styles: T): T => styles,
       absoluteFill: {
@@ -237,6 +240,7 @@ vi.mock('lucide-react-native', () => {
     Plus: createIcon('Plus'),
     RefreshCw: createIcon('RefreshCw'),
     RotateCcw: createIcon('RotateCcw'),
+    ScanBarcode: createIcon('ScanBarcode'),
     Sparkles: createIcon('Sparkles'),
     Trash2: createIcon('Trash2'),
     WifiOff: createIcon('WifiOff'),
@@ -358,6 +362,8 @@ describe('Phase 2 React 19.3.0 Capture & Review verification', () => {
 
     expect(lightMarkup).toContain('capture.title');
     expect(lightMarkup).toContain('capture.modePhoto');
+    expect(lightMarkup).not.toContain('capture.modeLabel');
+    expect(lightMarkup).toContain('capture.photoHint');
     expect(lightMarkup).toContain('capture.modeText');
     expect(lightMarkup).toContain('capture.quickChips.skinless');
     expect(lightMarkup).toContain('capture.analyzeBtn');
@@ -395,6 +401,78 @@ describe('Phase 2 React 19.3.0 Capture & Review verification', () => {
     expect(markup).toContain('Grilled Chicken Bento');
     expect(markup).toContain('review.refineBtn');
     expect(markup).toContain('review.saveMeal');
+  });
+
+  it('renders ReviewScreen label conversion card with portion chips and sugar/sodium', () => {
+    useReviewDraftStore.getState().setDraft({
+      mealTitle: '燕麥餅乾',
+      mealType: 'snack',
+      dateKey: '2026-12-24',
+      eatenAt: '2026-12-24T15:00:00.000Z',
+      sourceType: 'photo_label',
+      aiConfidence: 'high',
+      aiCategory: 'packaged',
+      label: {
+        resultType: 'label',
+        status: 'ok',
+        sourceKind: 'photo_label',
+        productName: '燕麥餅乾',
+        basis: 'per_100g',
+        servingSize: null,
+        servingUnit: null,
+        servingsPerPackage: null,
+        netContent: 200,
+        netContentUnit: 'g',
+        calories: 450,
+        proteinG: 6,
+        carbsG: 65,
+        sugarG: 18,
+        fatG: 18,
+        sodiumMg: 320,
+        suggestedMealType: 'snack',
+        confidence: 'high',
+      },
+      userNote: null,
+      tempPhotoUri: null,
+      aiImageBase64: null,
+      aiImageMimeType: null,
+      items: [
+        {
+          name: '燕麥餅乾',
+          portionLabel: '整包（200g）',
+          estimatedGrams: 200,
+          quantityMultiplier: 1,
+          baseCalories: 900,
+          baseProteinG: 12,
+          baseCarbsG: 130,
+          baseFatG: 36,
+          baseSugarG: 36,
+          baseSodiumMg: 640,
+          sortOrder: 0,
+        },
+      ],
+    });
+
+    const markup = renderToStaticMarkup(
+      <ThemeProvider themeMode="light">
+        <ReviewScreen />
+      </ThemeProvider>
+    );
+
+    expect(markup).toContain('review.labelBadge');
+    expect(markup).toContain('review.label.convertedNote');
+    expect(markup).toContain('review.label.title');
+    expect(markup).toContain('review.label.basisPer100g');
+    // Slider-only portion picker: live percent readout, no portion chips.
+    expect(markup).toContain('100%');
+    expect(markup).toContain('200g');
+    expect(markup).not.toContain('review.label.quarter');
+    expect(markup).toContain('common.sugar');
+    expect(markup).toContain('36g');
+    expect(markup).toContain('common.sodium');
+    expect(markup).toContain('640mg');
+    // Label meals are converted, not AI-refined.
+    expect(markup).not.toContain('review.refineBtn');
   });
 
   it('renders FoodItemRow and StatusBanner cleanly under ThemeProvider', () => {

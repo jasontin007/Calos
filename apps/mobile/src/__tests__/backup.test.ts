@@ -219,7 +219,7 @@ describe('backup-service (JSON round-trip, atomic rollback & CSV export)', () =>
     expect(mealsAfter[0].title).toBe('Existing Meal');
   });
 
-  it('generates RFC 4180 CSV with UTF-8 BOM, exact 12-column header, scaled item macros, and proper escaping', () => {
+  it('generates RFC 4180 CSV with UTF-8 BOM, exact 14-column header, scaled item macros, and proper escaping', () => {
     const meals: Meal[] = [
       {
         id: 'm1',
@@ -234,6 +234,8 @@ describe('backup-service (JSON round-trip, atomic rollback & CSV export)', () =>
         totalProteinG: 30.5,
         totalCarbsG: 35,
         totalFatG: 21.3,
+        totalSugarG: null,
+        totalSodiumMg: null,
         aiConfidence: 'high',
         isFavorite: false,
         createdAt: '2026-04-12T12:30:00.000Z',
@@ -250,6 +252,8 @@ describe('backup-service (JSON round-trip, atomic rollback & CSV export)', () =>
             baseProteinG: 5,
             baseCarbsG: 62,
             baseFatG: 0.5,
+            baseSugarG: null,
+            baseSodiumMg: null,
             sortOrder: 0,
           },
         ],
@@ -263,7 +267,7 @@ describe('backup-service (JSON round-trip, atomic rollback & CSV export)', () =>
     const firstNewline = withoutBom.indexOf('\r\n');
     const header = withoutBom.slice(0, firstNewline);
     expect(header).toBe(MEALS_CSV_HEADER);
-    expect(header.split(',')).toHaveLength(12);
+    expect(header.split(',')).toHaveLength(14);
 
     const body = withoutBom.slice(firstNewline + 2);
     // Title with comma + quotes escaped as "" and wrapped in ""

@@ -80,6 +80,8 @@ describe('portion-scale utilities', () => {
       proteinG: 24,
       carbsG: 84,
       fatG: 16,
+      sugarG: null,
+      sodiumMg: null,
       estimatedGrams: 360,
     });
     expect(
@@ -89,6 +91,8 @@ describe('portion-scale utilities', () => {
       totalProteinG: 24,
       totalCarbsG: 84,
       totalFatG: 16,
+      totalSugarG: null,
+      totalSodiumMg: null,
     });
 
     // Editing back "6捲" -> "3捲" yields exact 1.0 without float drift
@@ -101,6 +105,8 @@ describe('portion-scale utilities', () => {
       proteinG: 12,
       carbsG: 42,
       fatG: 8,
+      sugarG: null,
+      sodiumMg: null,
       estimatedGrams: 180,
     });
   });

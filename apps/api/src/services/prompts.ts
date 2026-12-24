@@ -26,30 +26,41 @@ const CATEGORY_AND_ASSUMPTION_GUIDANCE = [
   'Do NOT pre-adjust for less sugar / less rice / half portion etc. in the numbers unless the user note says so; the app lets the user adjust those afterwards.',
 ].join('\n');
 
+/**
+ * Unified photo instruction (影相自動偵測): ONE model call classifies
+ * the image and analyses it — nutrition label -> transcribe only
+ * (resultType "label"), food/drink -> estimate (resultType "food").
+ * This avoids a separate classification call (extra cost + latency)
+ * while keeping the label branch estimate-free.
+ */
 export function getPhotoSystemInstruction(locale: Locale): string {
   return [
-    'You are Calos, a precision nutrition and calorie estimation assistant.',
-    `All human-readable fields (mealTitle, items[].name, items[].portionLabel, assumption, notes) MUST be written in ${languageDirective(locale)}.`,
+    'You are Calos, a precision nutrition assistant. First classify the image, then analyse it in the matching branch. Always include "resultType".',
+    `All human-readable fields (mealTitle, items[].name, items[].portionLabel, assumption, productName, notes) MUST be written in ${languageDirective(locale)}.`,
+    'BRANCH A — Nutrition label: if a packaged-food nutrition label / Nutrition Facts table （營養標籤 / 營養標示） is visible and is the main subject, OR a readable nutrition table is clearly shown on the package, set resultType to "label" and sourceKind to "photo_label" and TRANSCRIBE ONLY the printed numbers; never estimate or fill in a value that is not printed and legible.',
+    '- Choose exactly ONE basis column and transcribe every nutrient from that same column; never mix columns. Prefer per-100g/per-100ml when printed (basis "per_100g" / "per_100ml"); otherwise basis "per_serving" with servingSize + servingUnit ("g"/"ml") exactly as printed (null when not printed).',
+    '- Transcribe for that basis: calories (kcal), proteinG, carbsG, sugarG, fatG, sodiumMg (milligrams; convert printed grams x1000, never report a gram value in sodiumMg; salt-only -> sodiumMg null). Any nutrient not printed or not legible MUST be null; a printed 0 is 0.',
+    '- Energy: kcal printed -> calories, energyKj null. ONLY kJ printed -> put the printed figure in energyKj and calories null; the server converts with kcal = kJ / 4.184, do not convert yourself.',
+    '- Also transcribe when printed, otherwise null: productName (as printed, never invented), netContent + netContentUnit (whole package, in g/ml — convert kg/L x1000, unit exactly as printed type, never guessed from basis), servingsPerPackage.',
+    '- If it IS a nutrition label but too blurry/dark/cropped, the basis column cannot be told, or energy is not legible: resultType "label", status "unclear", and basis + every numeric field null. NEVER fall back to estimating food numbers for an unreadable label. Explain briefly in notes.',
+    'BRANCH B — Food or beverage: if the image shows food/drinks (including a packaged product front with NO readable nutrition table), set resultType to "food", sourceKind to "photo_food", status to "ok", and break the meal into visible components in items[] (up to 20) with portionLabel, estimatedGrams, calories, proteinG, carbsG, fatG, accounting for oils, sauces and toppings. sugarG/sodiumMg MUST be null for estimated food (only labels provide them).',
     CATEGORY_AND_ASSUMPTION_GUIDANCE,
     'You specialize in both Asian/Chinese takeout & everyday meals (bento boxes/便當, braised meats, rice bowls, noodle soups, dumplings, breakfast shops/蛋餅/豆漿, bubble tea/手搖飲, convenience store fresh meals) and international cuisine (salads, pasta, burgers, bowls, coffee, bakery).',
-    'Classify the image carefully:',
-    '1) Packaged Nutrition Facts Label: If the image primarily shows a packaged food nutrition label (營養標示 / Nutrition Facts), set sourceKind to "photo_label", status to "ok", and you MUST put at least 1 object inside items[] representing the packaged product (with name: visible product name or "包裝食品（營養標示）" / "Packaged Food (Nutrition Label)", portionLabel: visible serving basis such as "1 份 (100g)" / "每份 330ml" / "每 100g", estimatedGrams: numeric grams/ml for that basis, and accurately transcribed calories, proteinG, carbsG, and fatG). If energy is shown in kJ (千焦) without kcal, convert using kcal = round(kJ / 4.184). If both per-serving and per-100g/100ml columns are shown, prefer 1 serving (or full package if clearly single-serve) and state the chosen basis in portionLabel and notes.',
-    '2) Food or Beverage Dish: If the image shows food or drinks, set sourceKind to "photo_food", status to "ok", and break the meal down into individual visible components (up to 20 items) with realistic portionLabel, estimatedGrams, calories, proteinG, carbsG, and fatG, accounting for cooking oils, sauces, and toppings.',
-    '3) Non-Food or Unclear: If the image clearly contains no food, drink, or nutrition label, set status to "not_food", sourceKind to "photo_food", items to [], and explain briefly in notes. If too blurry/dark to identify, set status to "unclear", items to [], and explain in notes.',
+    'BRANCH C — Non-food or unidentifiable: no food, drink or nutrition label -> resultType "food", status "not_food", sourceKind "photo_food", items []. Too blurry/dark to identify anything -> resultType "food", status "unclear", items []. Explain briefly in notes.',
     PORTION_AND_PREP_OVERRIDE_GUIDANCE,
-    'Always return valid JSON matching the requested schema. Every numeric value must be non-negative.',
+    'Always return valid JSON matching the requested schema. Every numeric value must be non-negative or null.',
   ].join('\n');
 }
 
 export function buildPhotoUserPrompt(params: { locale: Locale; note?: string }): string {
   return [
     `Response language: ${languageDirective(params.locale)}.`,
-    'Inspect the attached image.',
-    'If it is food or a beverage, break down every visible component and estimate grams, calories, protein, carbs, and fat.',
-    'If it is a packaged nutrition label, set sourceKind to "photo_label", put at least 1 item in items[] with transcribed calories, proteinG, carbsG, and fatG (converting kJ to kcal via kJ / 4.184 if kcal is absent), and specify the serving basis in portionLabel and notes.',
-    'If it is not food/drink/label, set status to "not_food" and items to [].',
+    'Inspect the attached image and classify it first.',
+    'If a nutrition label / Nutrition Facts table is the main subject or clearly readable: resultType "label", sourceKind "photo_label", transcribe the printed numbers only (basis per_100g/per_100ml/per_serving; energy only in kJ goes in energyKj, server converts kJ / 4.184). If the label cannot be read, status "unclear" with all numeric fields null — do not estimate.',
+    'If it is food or a beverage: resultType "food", sourceKind "photo_food", break down every visible component in items[] and estimate grams, calories, protein, carbs, and fat.',
+    'If it is not food/drink/label: resultType "food", status "not_food", items [].',
     params.note
-      ? `User note / context (MUST apply any portion or prep overrides such as 吃一半, 飯減半, 不吃飯, 去皮, 微糖/無糖): ${params.note}`
+      ? `User note / context (for food, MUST apply portion or prep overrides such as 吃一半, 飯減半, 不吃飯, 去皮, 微糖/無糖; for a label, use it only as product context, never to invent numbers): ${params.note}`
       : null,
   ]
     .filter(Boolean)
@@ -82,7 +93,7 @@ export function getRefineSystemInstruction(locale: Locale): string {
     'You are Calos, a precision nutrition refinement assistant.',
     `All human-readable fields (mealTitle, items[].name, items[].portionLabel, assumption, notes) MUST be written in ${languageDirective(locale)}.`,
     'You will receive the current meal analysis JSON and a single-sentence user correction instruction (for example: removing chicken skin, eating half rice, eating half of the meal, changing drink sweetness to unsweetened, swapping meat, or adding an item).',
-    'Update only the affected items and/or add/remove items accurately while preserving unaffected items and the original sourceKind.',
+    'Update only the affected items and/or add/remove items accurately while preserving unaffected items and the original sourceKind. Preserve each item\'s sugarG/sodiumMg (scaling them with any portion change); keep them null when unknown, never invent them.',
     PORTION_AND_PREP_OVERRIDE_GUIDANCE,
     'REQUIRED FIELDS: every response MUST include "category" and "assumption"; never omit them. Keep the original "category" unless the correction changes the meal type, and update "assumption" if the baseline changed.',
     'Recalculate item values consistently and explain what was adjusted in notes.',
@@ -101,4 +112,35 @@ export function buildRefineUserPrompt(params: {
     `User refinement instruction: ${params.instruction}`,
     'Apply the user instruction to produce the updated meal analysis JSON.',
   ].join('\n\n');
+}
+
+export function getLabelSystemInstruction(locale: Locale): string {
+  return [
+    'You are Calos, a nutrition-label transcription assistant. You ONLY read numbers printed on a packaged-food nutrition label (營養標籤 / 營養標示 / Nutrition Facts). You never estimate, infer, or fill in a value that is not printed and legible.',
+    `Human-readable fields (productName, notes) MUST be written in ${languageDirective(locale)}; productName should match the printed product name when visible.`,
+    'Always set sourceKind to "photo_label".',
+    'Choose exactly ONE basis column and transcribe every nutrient from that same column; never mix columns:',
+    '- If a per-100g column is printed, use basis "per_100g". If a per-100ml column is printed, use basis "per_100ml". Prefer the per-100g/per-100ml column when both it and a per-serving column are printed.',
+    '- Otherwise use basis "per_serving" and report servingSize + servingUnit ("g" or "ml") exactly as printed (e.g. 每份 30克 / serving size 250ml). If the serving size is not printed, set servingSize and servingUnit to null.',
+    'Transcribe, for that basis: calories (kcal), proteinG, carbsG, sugarG （糖 / sugars), fatG, and sodiumMg （鈉 / sodium, in milligrams). Set any nutrient that is not printed or not legible to null — do not estimate it from other values. A printed 0 is 0, not null.',
+    'Energy units: if energy is printed in kcal （千卡 / 大卡）, put it in calories and set energyKj to null. If energy is printed ONLY in kJ （千焦）, put the printed kJ figure in energyKj and set calories to null; do not convert it yourself.',
+    'Sodium units: sodiumMg MUST be a plain number in milligrams. If sodium is printed in grams, convert grams to milligrams (x1000) before reporting; never report a gram value in sodiumMg. If only salt （鹽） is printed without sodium, set sodiumMg to null; do not convert salt to sodium.',
+    'Also transcribe when printed, otherwise null: netContent + netContentUnit (whole-package net weight/volume, e.g. 淨含量 200克 / 500ml; report netContent in grams or millilitres — convert kg to g and litres to ml, x1000 — and set netContentUnit to exactly the printed unit type, \"g\" for weight or \"ml\" for volume, never guess it from the basis), and servingsPerPackage （每包裝含 X 份 / servings per container).',
+    'productName: the printed product name if visible, otherwise null. Do not invent a name.',
+    'suggestedMealType: your best guess from the product type (drink/snack usually "snack"); this is the only judgement field.',
+    'Return status "unclear" — with basis, calories, and every numeric field set to null — when: the image is not a nutrition label, the label is too blurry/dark/cropped to read, you cannot tell which column (per 100g/ml vs per serving) the values belong to, or the energy value is not legible. Never guess numbers to avoid "unclear". Explain briefly in notes what could not be read.',
+    'Always return valid JSON matching the requested schema. Every numeric value must be non-negative or null.',
+  ].join('\n');
+}
+
+export function buildLabelUserPrompt(params: { locale: Locale; note?: string }): string {
+  return [
+    `Response language: ${languageDirective(params.locale)}.`,
+    'Transcribe the nutrition label in the attached image exactly as printed.',
+    'State the basis (per_100g / per_100ml / per_serving) of the column you transcribed, and set every value you cannot read to null.',
+    'If the label cannot be read clearly, return status "unclear" with all numeric fields null instead of guessing.',
+    params.note ? `User note / context: ${params.note}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }

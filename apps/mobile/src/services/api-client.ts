@@ -2,13 +2,18 @@ import {
   ApiErrorResponseSchema,
   FoodAnalysisResponseSchema,
   HealthResponseSchema,
+  LabelAnalysisResponseSchema,
+  PhotoAnalysisResponseSchema,
   QuotaResponseSchema,
+  type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
   type AnalyzeTextRequest,
   type FoodAnalysisResponse,
   type HealthResponse,
+  type LabelAnalysisResponse,
   type MealSourceType,
+  type PhotoAnalysisResponse,
   type QuotaResponse,
   type SourceKind,
 } from '@calos/shared';
@@ -230,12 +235,24 @@ async function requestJson<T>(
 export async function analyzePhoto(
   config: ApiClientConfig,
   payload: AnalyzePhotoRequest
-): Promise<FoodAnalysisResponse> {
+): Promise<PhotoAnalysisResponse> {
   return requestJson(
     config,
     '/api/v1/analyze/photo',
     { method: 'POST', body: payload },
-    (data) => FoodAnalysisResponseSchema.parse(data)
+    (data) => PhotoAnalysisResponseSchema.parse(data)
+  );
+}
+
+export async function analyzeLabel(
+  config: ApiClientConfig,
+  payload: AnalyzeLabelRequest
+): Promise<LabelAnalysisResponse> {
+  return requestJson(
+    config,
+    '/api/v1/analyze/label',
+    { method: 'POST', body: payload },
+    (data) => LabelAnalysisResponseSchema.parse(data)
   );
 }
 

@@ -1,12 +1,17 @@
 import {
   FoodAnalysisResponseSchema,
+  LabelAnalysisResponseSchema,
   recomputeAnalysisTotals,
   type AnalyzedFoodItem,
   type Confidence,
   type FoodAnalysisResponse,
+  type LabelAmountUnit,
+  type LabelAnalysisResponse,
+  type LabelBasis,
   type Locale,
   type MealCategory,
   type MealType,
+  type PhotoAnalysisResponse,
   type SourceKind,
 } from '@calos/shared';
 import { ApiError } from '../types.js';
@@ -275,6 +280,11 @@ function normalizeItem(
       rawItem.carbs,
     ]) ?? 0;
   const fatG = pickNumber([rawItem.fatG, rawItem.fat_g, rawItem.fat]) ?? 0;
+  // Sugar/sodium are only known from a label; absent means unknown (null),
+  // never 0, so totals/statistics do not silently treat them as zero.
+  const sugarG =
+    pickNumber([rawItem.sugarG, rawItem.sugar_g, rawItem.sugars, rawItem.sugar]) ?? null;
+  const sodiumMg = pickSodiumMg(rawItem);
 
   const estimatedGrams =
     pickNumber([
@@ -295,6 +305,8 @@ function normalizeItem(
     proteinG,
     carbsG,
     fatG,
+    sugarG,
+    sodiumMg,
   };
 }
 
@@ -357,6 +369,10 @@ export function normalizeAnalysisResponse(
       raw.carbs,
     ]) ?? 0;
   const topFatG = pickNumber([raw.totalFatG, raw.total_fat_g, raw.fatG, raw.fat_g, raw.fat]) ?? 0;
+  const topSugarG =
+    pickNumber([raw.totalSugarG, raw.total_sugar_g, raw.sugarG, raw.sugar_g, raw.sugars, raw.sugar]) ??
+    null;
+  const topSodiumMg = pickSodiumMg(raw);
 
   let status = rawStatus;
 
@@ -396,6 +412,8 @@ export function normalizeAnalysisResponse(
         proteinG: topProteinG,
         carbsG: topCarbsG,
         fatG: topFatG,
+        sugarG: topSugarG,
+        sodiumMg: topSodiumMg,
       });
 
       if (!mealTitle) {
@@ -445,6 +463,7 @@ export function normalizeAnalysisResponse(
       : undefined);
 
   const candidate = {
+    resultType: 'food' as const,
     status,
     sourceKind,
     mealTitle,
@@ -457,6 +476,8 @@ export function normalizeAnalysisResponse(
     totalProteinG: topProteinG,
     totalCarbsG: topCarbsG,
     totalFatG: topFatG,
+    totalSugarG: topSugarG,
+    totalSodiumMg: topSodiumMg,
     ...(notes ? { notes } : {}),
   };
 
@@ -471,4 +492,348 @@ export function normalizeAnalysisResponse(
   }
 
   return recomputeAnalysisTotals(validated.data);
+}
+
+/**
+ * Sodium in mg from any of the shapes models emit.
+ *
+ * Explicit units always win, even over the field name: "0.42g" in a
+ * sodiumMg field is 420mg, "420mg" in a sodium_g field is 420mg.
+ * Gram fields (sodium_g / sodiumG) with bare numbers convert x1000.
+ * A bare number with no unit anywhere is taken as milligrams exactly
+ * as printed on HK/TW labels and as the prompt requires the model to
+ * report — including small values: a low-sodium label can legitimately
+ * print 5mg, so guessing "small means grams" would invent 5000mg.
+ * Absent sodium is null (unknown), never 0.
+ */
+function parseSodiumValue(value: unknown, fieldUnit: 'mg' | 'g' | null): number | null {
+  const num = coerceNonNegativeNumber(value);
+  if (num === undefined) {
+    return null;
+  }
+  if (typeof value === 'string') {
+    const lower = value.toLowerCase();
+    if (/mg|毫克/.test(lower)) {
+      return Math.round(num);
+    }
+    if (/(?:^|\d)\s*(?:g|克)/.test(lower) || lower.includes('克')) {
+      return Math.round(num * 1000);
+    }
+  }
+  return Math.round(fieldUnit === 'g' ? num * 1000 : num);
+}
+
+export function pickSodiumMg(obj: Record<string, unknown>): number | null {
+  for (const value of [obj.sodiumMg, obj.sodium_mg, obj.totalSodiumMg, obj.total_sodium_mg]) {
+    const parsed = parseSodiumValue(value, 'mg');
+    if (parsed !== null) return parsed;
+  }
+  for (const value of [obj.sodiumG, obj.sodium_g]) {
+    const parsed = parseSodiumValue(value, 'g');
+    if (parsed !== null) return parsed;
+  }
+  return parseSodiumValue(obj.sodium, null);
+}
+
+const LABEL_BASIS_ALIASES: Record<string, LabelBasis> = {
+  per_100g: 'per_100g',
+  per100g: 'per_100g',
+  'per 100g': 'per_100g',
+  'per 100 g': 'per_100g',
+  '每100克': 'per_100g',
+  '每 100 克': 'per_100g',
+  '每100g': 'per_100g',
+  per_100ml: 'per_100ml',
+  per100ml: 'per_100ml',
+  'per 100ml': 'per_100ml',
+  'per 100 ml': 'per_100ml',
+  '每100毫升': 'per_100ml',
+  '每 100 毫升': 'per_100ml',
+  '每100ml': 'per_100ml',
+  per_serving: 'per_serving',
+  perserving: 'per_serving',
+  'per serving': 'per_serving',
+  serving: 'per_serving',
+  '每份': 'per_serving',
+  '每食用份量': 'per_serving',
+};
+
+function normalizeLabelBasis(raw: Record<string, unknown>): LabelBasis | null {
+  const value = pickString(raw.basis, raw.basisType, raw.basis_type, raw.per)?.toLowerCase();
+  if (!value) {
+    return null;
+  }
+  return LABEL_BASIS_ALIASES[value] ?? null;
+}
+
+interface ParsedAmountUnit {
+  unit: LabelAmountUnit;
+  /** Multiply the printed number by this to get g/ml. */
+  multiplier: number;
+}
+
+/**
+ * Recognise an amount unit, including kg and litres. Order matters:
+ * "kg" contains "g" and "ml" contains "l", so check the compound
+ * units first. Returns null for anything unrecognised — the unit then
+ * stays unknown rather than being guessed from the label basis.
+ */
+function parseAmountUnitText(text: string): ParsedAmountUnit | null {
+  const lower = text.toLowerCase();
+  if (/kg|公斤|千克/.test(lower) || lower.startsWith('kilogram')) {
+    return { unit: 'g', multiplier: 1000 };
+  }
+  if (/ml|毫升/.test(lower) || lower.startsWith('millil')) {
+    return { unit: 'ml', multiplier: 1 };
+  }
+  if (/(?:^|\d)\s*(?:g|克)/.test(lower) || lower === '克' || lower.startsWith('gram')) {
+    return { unit: 'g', multiplier: 1 };
+  }
+  if (
+    /(?:^|\d)\s*(?:l|公升|升)(?:\b|$)/.test(lower) ||
+    lower === 'l' ||
+    lower === '升' ||
+    lower === '公升' ||
+    lower.startsWith('litre') ||
+    lower.startsWith('liter')
+  ) {
+    return { unit: 'ml', multiplier: 1000 };
+  }
+  return null;
+}
+
+function normalizeAmountUnit(value: unknown): ParsedAmountUnit | null {
+  const text = pickString(value);
+  return text ? parseAmountUnitText(text) : null;
+}
+
+function unitFromAmountString(value: unknown): ParsedAmountUnit | null {
+  return typeof value === 'string' ? parseAmountUnitText(value) : null;
+}
+
+/**
+ * Resolve an amount + unit pair (serving size / net content) to g/ml.
+ * An explicit unit — in the unit field or embedded in the amount
+ * string ("1.5kg", "1L") — is converted; with no explicit unit the
+ * amount is kept but the unit stays null (unknown), never inferred
+ * from the basis, so a g/ml mismatch can never be silently assumed
+ * away downstream.
+ */
+function resolveAmount(
+  amountRaw: unknown,
+  unitRaw: unknown
+): { amount: number | null; unit: LabelAmountUnit | null } {
+  const amount = positiveOrNull(coerceNonNegativeNumber(amountRaw));
+  if (amount === null) {
+    return { amount: null, unit: null };
+  }
+  const parsed = normalizeAmountUnit(unitRaw) ?? unitFromAmountString(amountRaw);
+  if (!parsed) {
+    return { amount, unit: null };
+  }
+  return { amount: amount * parsed.multiplier, unit: parsed.unit };
+}
+
+function positiveOrNull(value: number | undefined): number | null {
+  return value !== undefined && value > 0 ? value : null;
+}
+
+/**
+ * Normalize a model label transcription. The contract is strict about
+ * honesty: status 'ok' requires a known basis and a legible energy
+ * value; anything else becomes 'unclear' with every numeric field
+ * stripped to null so the app can never display invented numbers.
+ * Individual nutrients that were not printed stay null.
+ */
+export function normalizeLabelResponse(
+  raw: unknown,
+  context: { locale: Locale }
+): LabelAnalysisResponse {
+  if (!isRecord(raw)) {
+    throw new ApiError(502, 'UPSTREAM_ERROR', 'AI model output was not a JSON object');
+  }
+
+  const isZh = context.locale === 'zh-TW';
+  const basis = normalizeLabelBasis(raw);
+
+  const calorieCandidates = [raw.calories, raw.energy_kcal, raw.kcal, raw.energy];
+  const kjCandidates = [raw.energyKj, raw.energy_kj, raw.kj, raw.total_kj];
+  const hasEnergy =
+    calorieCandidates.some((c) => coerceNonNegativeNumber(c) !== undefined) ||
+    kjCandidates.some((c) => coerceNonNegativeNumber(c) !== undefined);
+  const calories = hasEnergy
+    ? resolveCaloriesFromRecord(raw, calorieCandidates, kjCandidates)
+    : null;
+
+  const rawStatus = pickString(raw.status)?.toLowerCase();
+  const status: 'ok' | 'unclear' =
+    rawStatus === 'ok' && basis !== null && calories !== null ? 'ok' : 'unclear';
+
+  const productName =
+    pickString(raw.productName, raw.product_name, raw.name, raw.title) ?? null;
+  const notes = pickString(raw.notes, raw.note, raw.explanation);
+
+  const rawMealType = pickString(
+    raw.suggestedMealType,
+    raw.suggested_meal_type,
+    raw.mealType,
+    raw.meal_type
+  )?.toLowerCase();
+  const suggestedMealType: MealType =
+    rawMealType && VALID_MEAL_TYPES.has(rawMealType as MealType)
+      ? (rawMealType as MealType)
+      : 'snack';
+  const confidence = normalizeConfidence(raw.confidence);
+
+  if (status === 'unclear') {
+    const candidate = {
+      resultType: 'label' as const,
+      status,
+      sourceKind: 'photo_label' as const,
+      productName,
+      basis: null,
+      servingSize: null,
+      servingUnit: null,
+      servingsPerPackage: null,
+      netContent: null,
+      netContentUnit: null,
+      calories: null,
+      proteinG: null,
+      carbsG: null,
+      sugarG: null,
+      fatG: null,
+      sodiumMg: null,
+      suggestedMealType,
+      confidence,
+      notes:
+        notes ??
+        (isZh
+          ? '無法清晰讀取營養標籤數值，請靠近對焦、避免反光後重拍，或改用文字輸入。'
+          : 'Could not clearly read the nutrition label. Please retake a closer, glare-free photo or enter the food as text.'),
+    };
+    const validated = LabelAnalysisResponseSchema.safeParse(candidate);
+    if (!validated.success) {
+      throw new ApiError(
+        502,
+        'UPSTREAM_ERROR',
+        'AI model output did not match expected label schema',
+        validated.error.flatten()
+      );
+    }
+    return validated.data;
+  }
+
+  const serving = resolveAmount(
+    raw.servingSize ?? raw.serving_size ?? raw.servingAmount,
+    raw.servingUnit ?? raw.serving_unit
+  );
+  const servingSize = serving.amount;
+  const servingUnit = serving.unit;
+
+  const net = resolveAmount(
+    raw.netContent ?? raw.net_content ?? raw.netWeight ?? raw.net_weight ?? raw.packageSize,
+    raw.netContentUnit ?? raw.net_content_unit
+  );
+  const netContent = net.amount;
+  const netContentUnit = net.unit;
+
+  const candidate = {
+    resultType: 'label' as const,
+    status,
+    sourceKind: 'photo_label' as const,
+    productName,
+    basis,
+    servingSize,
+    servingUnit: servingSize === null ? null : servingUnit,
+    servingsPerPackage: positiveOrNull(
+      pickNumber([
+        raw.servingsPerPackage,
+        raw.servings_per_package,
+        raw.servingsPerContainer,
+        raw.servings_per_container,
+      ])
+    ),
+    netContent,
+    netContentUnit,
+    calories,
+    proteinG:
+      pickNumber([raw.proteinG, raw.protein_g, raw.protein]) ?? null,
+    carbsG:
+      pickNumber([
+        raw.carbsG,
+        raw.carbs_g,
+        raw.carbohydrates,
+        raw.carbohydrate,
+        raw.carbs,
+      ]) ?? null,
+    sugarG:
+      pickNumber([raw.sugarG, raw.sugar_g, raw.sugars, raw.sugar]) ?? null,
+    fatG: pickNumber([raw.fatG, raw.fat_g, raw.fat]) ?? null,
+    sodiumMg: pickSodiumMg(raw),
+    suggestedMealType,
+    confidence,
+    ...(notes ? { notes } : {}),
+  };
+
+  const validated = LabelAnalysisResponseSchema.safeParse(candidate);
+  if (!validated.success) {
+    throw new ApiError(
+      502,
+      'UPSTREAM_ERROR',
+      'AI model output did not match expected label schema',
+      validated.error.flatten()
+    );
+  }
+  return validated.data;
+}
+
+/**
+ * Route a unified photo model output to the label or food branch.
+ * The model's explicit resultType wins; fallbacks cover models that
+ * omit it: a photo_label sourceKind or label-only fields (basis /
+ * netContent / servingsPerPackage) mean it transcribed a label.
+ * A label branch then goes through normalizeLabelResponse, so an
+ * unreadable label becomes unclear with every number stripped —
+ * never estimated food numbers.
+ */
+export function isLabelPhotoRaw(raw: unknown): boolean {
+  if (!isRecord(raw)) {
+    return false;
+  }
+  const resultType = pickString(raw.resultType, raw.result_type)?.toLowerCase();
+  if (resultType === 'label') return true;
+  if (resultType === 'food') return false;
+  if (
+    raw.basis !== undefined ||
+    raw.netContent !== undefined ||
+    raw.net_content !== undefined ||
+    raw.servingsPerPackage !== undefined ||
+    raw.servings_per_package !== undefined
+  ) {
+    return true;
+  }
+  const sourceKind = pickString(raw.sourceKind, raw.source_kind)?.toLowerCase();
+  if (sourceKind === 'photo_label' || sourceKind === 'label' || sourceKind === 'nutrition_label') {
+    // A food-shaped reply (mealTitle / items) stays on the food branch
+    // so its recovery logic can synthesize the item; a bare label
+    // transcription shape routes to the label branch.
+    const hasFoodShape =
+      pickString(raw.mealTitle, raw.meal_title) !== undefined ||
+      (Array.isArray(raw.items) && raw.items.length > 0);
+    return !hasFoodShape;
+  }
+  return false;
+}
+
+export function normalizePhotoResponse(
+  raw: unknown,
+  context: { locale: Locale }
+): PhotoAnalysisResponse {
+  if (isLabelPhotoRaw(raw)) {
+    return normalizeLabelResponse(raw, context);
+  }
+  return normalizeAnalysisResponse(raw, {
+    locale: context.locale,
+    defaultSourceKind: 'photo_food',
+  });
 }

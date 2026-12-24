@@ -42,11 +42,19 @@ export const AnalyzedFoodItemSchema = z.object({
   proteinG: z.number().finite().nonnegative(),
   carbsG: z.number().finite().nonnegative(),
   fatG: z.number().finite().nonnegative(),
+  // Only known when transcribed from a nutrition label; null = unknown,
+  // never treated as 0 in totals/statistics.
+  sugarG: z.number().finite().nonnegative().nullable().default(null),
+  sodiumMg: z.number().finite().nonnegative().nullable().default(null),
 });
 export type AnalyzedFoodItem = z.infer<typeof AnalyzedFoodItemSchema>;
 
 export const FoodAnalysisResponseSchema = z
   .object({
+    // Discriminator for the unified photo endpoint: 'food' = estimated
+    // meal, 'label' = transcribed nutrition label (see label.ts).
+    // Defaults so older responses without it still parse.
+    resultType: z.literal('food').default('food'),
     status: AnalysisStatusSchema,
     sourceKind: SourceKindSchema,
     mealTitle: z.string().trim(),
@@ -61,6 +69,9 @@ export const FoodAnalysisResponseSchema = z
     totalProteinG: z.number().finite().nonnegative().default(0),
     totalCarbsG: z.number().finite().nonnegative().default(0),
     totalFatG: z.number().finite().nonnegative().default(0),
+    // Sum of known item values; null when no item carries sugar/sodium.
+    totalSugarG: z.number().finite().nonnegative().nullable().default(null),
+    totalSodiumMg: z.number().finite().nonnegative().nullable().default(null),
     notes: z.string().optional(),
   })
   .superRefine((val, ctx) => {
@@ -137,6 +148,7 @@ export const FOOD_ANALYSIS_JSON_SCHEMA = {
     'items',
   ],
   properties: {
+    resultType: { type: 'string', enum: ['food'] },
     status: { type: 'string', enum: ['ok', 'not_food', 'unclear'] },
     sourceKind: { type: 'string', enum: ['photo_food', 'photo_label', 'text_ai'] },
     mealTitle: { type: 'string' },
@@ -178,6 +190,8 @@ export const FOOD_ANALYSIS_JSON_SCHEMA = {
           proteinG: { type: 'number' },
           carbsG: { type: 'number' },
           fatG: { type: 'number' },
+          sugarG: { type: 'number' },
+          sodiumMg: { type: 'number' },
         },
       },
     },

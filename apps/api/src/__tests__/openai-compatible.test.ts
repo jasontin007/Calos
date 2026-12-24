@@ -18,6 +18,7 @@ const DEVICE_ID = '11111111-1111-4111-8111-111111111111';
 
 function sampleMeal(overrides?: Partial<FoodAnalysisResponse>): FoodAnalysisResponse {
   return {
+    resultType: 'food',
     status: 'ok',
     sourceKind: 'photo_food',
     mealTitle: 'Braised Chicken Bento',
@@ -33,6 +34,8 @@ function sampleMeal(overrides?: Partial<FoodAnalysisResponse>): FoodAnalysisResp
         proteinG: 26,
         carbsG: 4,
         fatG: 22,
+        sugarG: null,
+        sodiumMg: null,
       },
       {
         name: 'Steamed Rice',
@@ -42,12 +45,16 @@ function sampleMeal(overrides?: Partial<FoodAnalysisResponse>): FoodAnalysisResp
         proteinG: 5,
         carbsG: 57,
         fatG: 0.6,
+        sugarG: null,
+        sodiumMg: null,
       },
     ],
     totalCalories: 999, // Deliberately wrong to verify recomputeAnalysisTotals
     totalProteinG: 0,
     totalCarbsG: 0,
     totalFatG: 0,
+    totalSugarG: null,
+    totalSodiumMg: null,
     notes: 'Estimated from image',
     ...overrides,
   };
@@ -190,10 +197,13 @@ describe('OpenAI-Compatible Provider & Env Resolution', () => {
         image_url: { url: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' },
       });
 
-      expect(result.totalCalories).toBe(580);
-      expect(result.totalProteinG).toBe(31);
-      expect(result.totalCarbsG).toBe(61);
-      expect(result.totalFatG).toBe(22.6);
+      expect(result.resultType).toBe('food');
+      if (result.resultType === 'food') {
+        expect(result.totalCalories).toBe(580);
+        expect(result.totalProteinG).toBe(31);
+        expect(result.totalCarbsG).toBe(61);
+        expect(result.totalFatG).toBe(22.6);
+      }
     });
 
     it('parses markdown-fenced JSON and array content parts for text and refine', async () => {

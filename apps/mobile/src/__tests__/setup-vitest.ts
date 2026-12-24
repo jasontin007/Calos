@@ -65,3 +65,7 @@ vi.mock('expo-sharing', () => ({
 vi.mock('expo-document-picker', () => ({
   getDocumentAsync: vi.fn(async () => ({ canceled: true, assets: null })),
 }));
+
+vi.mock('@react-native-community/datetimepicker', () => ({
+  default: () => null,
+}));

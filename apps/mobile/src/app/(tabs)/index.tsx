@@ -333,13 +333,36 @@ export default function TodayScreen() {
     let protein = 0;
     let carbs = 0;
     let fat = 0;
+    // Sugar/sodium: sum of known (label) meals only; null when none known,
+    // unknown meals are never counted as 0.
+    let sugar: number | null = null;
+    let sodium: number | null = null;
+    let sugarKnown = 0;
+    let sodiumKnown = 0;
     for (const meal of meals) {
       calories += meal.totalCalories;
       protein += meal.totalProteinG;
       carbs += meal.totalCarbsG;
       fat += meal.totalFatG;
+      if (meal.totalSugarG !== null && meal.totalSugarG !== undefined) {
+        sugar = (sugar ?? 0) + meal.totalSugarG;
+        sugarKnown += 1;
+      }
+      if (meal.totalSodiumMg !== null && meal.totalSodiumMg !== undefined) {
+        sodium = (sodium ?? 0) + meal.totalSodiumMg;
+        sodiumKnown += 1;
+      }
     }
-    return { calories, protein, carbs, fat };
+    return {
+      calories,
+      protein,
+      carbs,
+      fat,
+      sugar: sugar === null ? null : Math.round(sugar * 10) / 10,
+      sodium: sodium === null ? null : Math.round(sodium),
+      sugarKnown,
+      sodiumKnown,
+    };
   }, [meals]);
 
   const sortedMeals = useMemo(() => {
@@ -746,6 +769,38 @@ export default function TodayScreen() {
                       animateKey={loadedDateKey ?? selectedDateKey}
                     />
                   </View>
+
+                  {(totals.sugar !== null || totals.sodium !== null) && (
+                    <Text
+                      style={[
+                        styles.labelTotalsText,
+                        tabularNums(),
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {[
+                        totals.sugar !== null
+                          ? `${t('common.sugar')} ${totals.sugar}g`
+                          : null,
+                        totals.sodium !== null
+                          ? `${t('common.sodium')} ${totals.sodium}mg`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {meals.length > 0 &&
+                      Math.max(totals.sugarKnown, totals.sodiumKnown) <
+                        meals.length
+                        ? ` ${t('common.labelDataCoverage', {
+                            known: Math.max(
+                              totals.sugarKnown,
+                              totals.sodiumKnown
+                            ),
+                            total: meals.length,
+                          })}`
+                        : ''}
+                    </Text>
+                  )}
                 </GlassCard>
               </Animated.View>
             </GestureDetector>
@@ -944,6 +999,12 @@ const styles = StyleSheet.create({
   heroContent: {
     padding: 14,
     gap: 11,
+  },
+  labelTotalsText: {
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 8,
   },
   macrosGrid: {
     flexDirection: 'row',

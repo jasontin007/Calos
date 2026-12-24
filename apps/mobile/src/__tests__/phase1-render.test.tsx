@@ -45,6 +45,9 @@ vi.mock('react-native', () => {
       select: <T,>(spec: { ios?: T; android?: T; default?: T }): T | undefined =>
         spec.ios ?? spec.default,
     },
+    PanResponder: {
+      create: () => ({ panHandlers: {} }),
+    },
     StyleSheet: {
       create: <T extends Record<string, unknown>>(styles: T): T => styles,
       absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
@@ -264,6 +267,7 @@ vi.mock('lucide-react-native', () => {
     Moon: createIcon('Moon'),
     Plus: createIcon('Plus'),
     Settings: createIcon('Settings'),
+    ScanBarcode: createIcon('ScanBarcode'),
     Sparkles: createIcon('Sparkles'),
     Sun: createIcon('Sun'),
     Sunrise: createIcon('Sunrise'),
@@ -333,6 +337,8 @@ const MOCK_MEAL: Meal = {
   totalProteinG: 28,
   totalCarbsG: 52,
   totalFatG: 16,
+  totalSugarG: null,
+  totalSodiumMg: null,
   aiConfidence: null,
   isFavorite: true,
   createdAt: '2026-12-17T08:30:00.000Z',
@@ -349,6 +355,8 @@ const MOCK_MEAL: Meal = {
       baseProteinG: 28,
       baseCarbsG: 52,
       baseFatG: 16,
+      baseSugarG: null,
+      baseSodiumMg: null,
       sortOrder: 0,
     },
   ],

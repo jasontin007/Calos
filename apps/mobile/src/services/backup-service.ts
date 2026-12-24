@@ -19,7 +19,7 @@ import { getWeightLogs } from '../db/repositories/weightRepo';
 import { rescheduleAllEnabledReminders } from './notifications';
 
 export const MEALS_CSV_HEADER =
-  'Date,Time,MealType,Title,ItemName,Portion,Multiplier,Calories_kcal,Protein_g,Carbs_g,Fat_g,Note';
+  'Date,Time,MealType,Title,ItemName,Portion,Multiplier,Calories_kcal,Protein_g,Carbs_g,Fat_g,Sugar_g,Sodium_mg,Note';
 
 export interface RestoreBackupResult {
   profile: UserProfile;
@@ -115,6 +115,8 @@ export async function restoreBackupPayload(
               totalProteinG: meal.totalProteinG,
               totalCarbsG: meal.totalCarbsG,
               totalFatG: meal.totalFatG,
+              totalSugarG: meal.totalSugarG ?? null,
+              totalSodiumMg: meal.totalSodiumMg ?? null,
             };
 
       await db.runAsync(
@@ -122,8 +124,9 @@ export async function restoreBackupPayload(
           id, date_key, eaten_at, meal_type, source_type, title,
           user_note, photo_local_uri,
           total_calories, total_protein_g, total_carbs_g, total_fat_g,
+          total_sugar_g, total_sodium_mg,
           ai_confidence, is_favorite, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           meal.id,
           meal.dateKey,
@@ -137,6 +140,8 @@ export async function restoreBackupPayload(
           totals.totalProteinG,
           totals.totalCarbsG,
           totals.totalFatG,
+          totals.totalSugarG,
+          totals.totalSodiumMg,
           meal.aiConfidence,
           meal.isFavorite ? 1 : 0,
           meal.createdAt,
@@ -149,8 +154,9 @@ export async function restoreBackupPayload(
           `INSERT INTO meal_items (
             id, meal_id, name, portion_label, estimated_grams,
             quantity_multiplier, base_calories, base_protein_g, base_carbs_g, base_fat_g,
+            base_sugar_g, base_sodium_mg,
             sort_order
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             item.id,
             meal.id,
@@ -162,6 +168,8 @@ export async function restoreBackupPayload(
             item.baseProteinG,
             item.baseCarbsG,
             item.baseFatG,
+            item.baseSugarG ?? null,
+            item.baseSodiumMg ?? null,
             item.sortOrder,
           ]
         );
@@ -245,6 +253,8 @@ export function generateMealsCsv(meals: readonly Meal[]): string {
         meal.totalProteinG,
         meal.totalCarbsG,
         meal.totalFatG,
+        meal.totalSugarG ?? null,
+        meal.totalSodiumMg ?? null,
         meal.userNote ?? '',
       ].map(escapeCsvField);
       lines.push(row.join(','));
@@ -265,6 +275,8 @@ export function generateMealsCsv(meals: readonly Meal[]): string {
         scaled.proteinG,
         scaled.carbsG,
         scaled.fatG,
+        scaled.sugarG,
+        scaled.sodiumMg,
         meal.userNote ?? '',
       ].map(escapeCsvField);
       lines.push(row.join(','));

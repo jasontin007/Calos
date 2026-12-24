@@ -54,6 +54,9 @@ vi.mock('react-native', () => {
       select: <T,>(spec: { ios?: T; android?: T; default?: T }): T | undefined =>
         spec.ios ?? spec.default,
     },
+    PanResponder: {
+      create: () => ({ panHandlers: {} }),
+    },
     StyleSheet: {
       create: <T extends Record<string, unknown>>(styles: T): T => styles,
       hairlineWidth: 0.5,
@@ -283,6 +286,7 @@ vi.mock('lucide-react-native', () => {
     Scale: createIcon('Scale'),
     Search: createIcon('Search'),
     Sliders: createIcon('Sliders'),
+    ScanBarcode: createIcon('ScanBarcode'),
     Sparkles: createIcon('Sparkles'),
     Sun: createIcon('Sun'),
     Sunrise: createIcon('Sunrise'),

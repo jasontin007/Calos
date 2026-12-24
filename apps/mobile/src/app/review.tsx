@@ -21,8 +21,6 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Pencil,
   Plus,
@@ -31,6 +29,8 @@ import {
 import {
   applyQuickChipDelta,
   computeMealTotals,
+  labelBasisAmount,
+  labelPackageAmount,
   computeQuickChipDelta,
   computeScaledItemValues,
   defaultQuickChipSelection,
@@ -47,7 +47,9 @@ import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../components/BentoEntrance';
 import { FoodItemRow } from '../components/FoodItemRow';
+import { LabelPortionSlider } from '../components/LabelPortionSlider';
 import { GlassCard } from '../components/GlassCard';
+import { MealDateTimePicker } from '../components/MealDateTimePicker';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import { generateUuidV4 } from '../db/client';
 import { createMeal } from '../db/repositories/mealsRepo';
@@ -60,7 +62,15 @@ import {
   type QuickChipPrefs,
 } from '../services/quick-chips';
 import {
-  hapticLight,
+  buildLabelItemDraft,
+  defaultLabelPortionValue,
+  labelPortionDisplay,
+  labelPortionMode,
+  labelSliderConfig,
+  labelSliderSnapPoints,
+  snapLabelPortionValue,
+} from '../services/label-portion';
+import {
   hapticMedium,
   hapticSelection,
   hapticSuccess,
@@ -70,7 +80,14 @@ import {
   resolveThumbnailUri,
   saveMealThumbnail,
 } from '../services/image-service';
-import { getLocalDateKey, useAppStore } from '../store/useAppStore';
+import {
+  applyPickerConfirm,
+  formatTime12Hour,
+  pickerMaximumDate,
+  pickerValueFromState,
+  type MealPickerMode,
+} from '../services/meal-datetime-picker';
+import { useAppStore } from '../store/useAppStore';
 import { useReviewDraftStore } from '../store/useReviewDraftStore';
 import { useToastStore } from '../store/useToastStore';
 import { useTheme } from '../theme/ThemeProvider';
@@ -112,17 +129,6 @@ function isValidTimeHHmm(timeHHmm: string): boolean {
   return h >= 0 && h <= 23 && m >= 0 && m <= 59;
 }
 
-function shiftDateKey(dateKey: string, deltaDays: number): string {
-  const baseKey = isValidCalendarDateKey(dateKey) ? dateKey.trim() : getLocalDateKey();
-  const parts = baseKey.split('-').map((n) => Number.parseInt(n, 10));
-  const [y, m, d] = parts;
-  const date = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(date.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 function extractTimeHHmm(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) {
@@ -130,16 +136,6 @@ function extractTimeHHmm(iso: string): string {
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
   return `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
-}
-
-function shiftTimeHHmm(hhmm: string, deltaMinutes: number): string {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  const baseHours = match ? Number.parseInt(match[1], 10) : 12;
-  const baseMinutes = match ? Number.parseInt(match[2], 10) : 0;
-  const total = (((baseHours * 60 + baseMinutes + deltaMinutes) % 1440) + 1440) % 1440;
-  const h = String(Math.floor(total / 60)).padStart(2, '0');
-  const m = String(total % 60).padStart(2, '0');
-  return `${h}:${m}`;
 }
 
 function combineDateKeyAndTime(dateKey: string, timeHHmm: string): string {
@@ -229,6 +225,9 @@ export default function ReviewScreen() {
     defaultQuickChipSelection(draft.aiCategory, null)
   );
   const [chipPrefs, setChipPrefs] = useState<QuickChipPrefs>({});
+  const [labelPortionValue, setLabelPortionValue] = useState<number>(() =>
+    draft.label ? defaultLabelPortionValue(draft.label) : 1
+  );
   const [rememberedGroups, setRememberedGroups] = useState<string[]>([]);
   const chipTouchedRef = useRef(false);
 
@@ -241,6 +240,7 @@ export default function ReviewScreen() {
     detail?: string | null;
   } | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [pickerMode, setPickerMode] = useState<MealPickerMode | null>(null);
   const savedOrDiscardedRef = useRef(false);
 
   const locale = profile?.locale ?? 'zh-TW';
@@ -268,6 +268,9 @@ export default function ReviewScreen() {
     setAiConfidence(draft.aiConfidence);
     setAiCategory(draft.aiCategory);
     setAiAssumption(draft.aiAssumption);
+    if (draft.label) {
+      setLabelPortionValue(defaultLabelPortionValue(draft.label));
+    }
     chipTouchedRef.current = false;
     setChipSelection(defaultQuickChipSelection(draft.aiCategory, null));
     setRememberedGroups([]);
@@ -282,6 +285,7 @@ export default function ReviewScreen() {
     draft.aiConfidence,
     draft.aiCategory,
     draft.aiAssumption,
+    draft.label,
   ]);
 
   // Load remembered Quick Chip preferences once per draft/category.
@@ -339,6 +343,8 @@ export default function ReviewScreen() {
       totalProteinG: adjusted.proteinG,
       totalCarbsG: adjusted.carbsG,
       totalFatG: adjusted.fatG,
+      totalSugarG: baseTotals.totalSugarG,
+      totalSodiumMg: baseTotals.totalSodiumMg,
     };
   }, [baseTotals, chipDelta]);
 
@@ -359,6 +365,28 @@ export default function ReviewScreen() {
     },
     [aiCategory, db]
   );
+  const handleLabelPortionChange = useCallback(
+    (rawValue: number) => {
+      if (!draft.label) {
+        return;
+      }
+      const value = snapLabelPortionValue(draft.label, rawValue);
+      setLabelPortionValue(value);
+      const built = buildLabelItemDraft(draft.label, value, locale);
+      if (!built) {
+        return;
+      }
+      setItems((prev) => {
+        const existing = prev[0];
+        const nextItem = existing
+          ? { ...built, id: existing.id, name: existing.name }
+          : built;
+        return [nextItem, ...prev.slice(1)];
+      });
+    },
+    [draft.label, locale]
+  );
+
   const targetTotalCalories = Math.round(totals.totalCalories);
   const [displayCalories, setDisplayCalories] = useState(targetTotalCalories);
   const displayCaloriesRef = useRef(targetTotalCalories);
@@ -471,6 +499,7 @@ export default function ReviewScreen() {
           : 'text_ai';
 
       const currentMealPayload: FoodAnalysisResponse = {
+        resultType: 'food',
         status: 'ok',
         sourceKind: currentAnalysisSourceKind,
         mealTitle:
@@ -492,12 +521,16 @@ export default function ReviewScreen() {
             proteinG: scaled.proteinG,
             carbsG: scaled.carbsG,
             fatG: scaled.fatG,
+            sugarG: scaled.sugarG,
+            sodiumMg: scaled.sodiumMg,
           };
         }),
         totalCalories: totals.totalCalories,
         totalProteinG: totals.totalProteinG,
         totalCarbsG: totals.totalCarbsG,
         totalFatG: totals.totalFatG,
+        totalSugarG: totals.totalSugarG,
+        totalSodiumMg: totals.totalSodiumMg,
       };
 
       const refined = await analyzeRefine(
@@ -542,6 +575,8 @@ export default function ReviewScreen() {
           baseProteinG: it.proteinG,
           baseCarbsG: it.carbsG,
           baseFatG: it.fatG,
+          baseSugarG: it.sugarG,
+          baseSodiumMg: it.sodiumMg,
           sortOrder: idx,
         }))
       );
@@ -862,7 +897,16 @@ export default function ReviewScreen() {
                     {t('common.kcal')}
                   </Text>
                 </View>
-                {aiAssumption ? (
+                {draft.label ? (
+                  <Text
+                    style={[
+                      styles.assumptionText,
+                      { color: colors.brandPrimary },
+                    ]}
+                  >
+                    {t('review.label.convertedNote')}
+                  </Text>
+                ) : aiAssumption ? (
                   <Text
                     style={[
                       styles.assumptionText,
@@ -949,8 +993,172 @@ export default function ReviewScreen() {
                     </Text>
                   </View>
                 </View>
+
+                {(totals.totalSugarG !== null ||
+                  totals.totalSodiumMg !== null) && (
+                  <View style={styles.macroTilesRow}>
+                    {totals.totalSugarG !== null && (
+                      <View
+                        style={[
+                          styles.macroTile,
+                          {
+                            backgroundColor: colors.glassInner,
+                            borderColor: colors.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.macroTileLbl,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {t('common.sugar')}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.macroTileVal,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {totals.totalSugarG}g
+                        </Text>
+                      </View>
+                    )}
+                    {totals.totalSodiumMg !== null && (
+                      <View
+                        style={[
+                          styles.macroTile,
+                          {
+                            backgroundColor: colors.glassInner,
+                            borderColor: colors.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.macroTileLbl,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {t('common.sodium')}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.macroTileVal,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {totals.totalSodiumMg}mg
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                )}
               </GlassCard>
             </BentoEntrance>
+
+            {draft.label && draft.label.status === 'ok' && (
+              <BentoEntrance index={2}>
+                <GlassCard radius={RADII.xl} contentStyle={styles.card}>
+                  <Text
+                    style={[styles.label, { color: colors.textSecondary }]}
+                  >
+                    {t('review.label.title')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.labelBasisText,
+                      { color: colors.textPrimary },
+                    ]}
+                  >
+                    {draft.label.basis === 'per_100g'
+                      ? t('review.label.basisPer100g')
+                      : draft.label.basis === 'per_100ml'
+                        ? t('review.label.basisPer100ml')
+                        : labelBasisAmount(draft.label)
+                          ? t('review.label.basisPerServing', {
+                              amount: `${labelBasisAmount(draft.label)!.amount}${labelBasisAmount(draft.label)!.unit}`,
+                            })
+                          : t('review.label.basisPerServingNoSize')}
+                    {labelPackageAmount(draft.label)
+                      ? ` · ${t('review.label.netContent', {
+                          amount: `${labelPackageAmount(draft.label)!.amount}${labelPackageAmount(draft.label)!.unit}`,
+                        })}`
+                      : ''}
+                  </Text>
+                  <Text
+                    style={[styles.label, { color: colors.textSecondary }]}
+                  >
+                    {t('review.label.portionTitle')}
+                  </Text>
+                  {(() => {
+                    const display = labelPortionDisplay(
+                      draft.label,
+                      labelPortionValue,
+                      locale
+                    );
+                    return (
+                      <View style={styles.labelPortionDisplayRow}>
+                        <Text
+                          style={[
+                            styles.labelPortionPercent,
+                            tabularNums(),
+                            { color: colors.brandPrimary },
+                          ]}
+                        >
+                          {display.percent}%
+                        </Text>
+                        <View>
+                          <Text
+                            style={[
+                              styles.labelPortionAmount,
+                              tabularNums(),
+                              { color: colors.textPrimary },
+                            ]}
+                          >
+                            {display.amountText}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.labelPortionKcal,
+                              tabularNums(),
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {Math.round(totals.totalCalories)} kcal ·{' '}
+                            {t('common.protein')} {totals.totalProteinG}g ·{' '}
+                            {t('common.carbs')} {totals.totalCarbsG}g ·{' '}
+                            {t('common.fat')} {totals.totalFatG}g
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })()}
+                  <LabelPortionSlider
+                    value={labelPortionValue}
+                    min={labelSliderConfig(draft.label).min}
+                    max={labelSliderConfig(draft.label).max}
+                    step={labelSliderConfig(draft.label).step}
+                    onChange={handleLabelPortionChange}
+                    accessibilityLabel={t('review.label.portionTitle')}
+                    snapPoints={labelSliderSnapPoints(draft.label)}
+                  />
+                  <Text
+                    style={[
+                      styles.quickChipsHint,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {labelPortionMode(draft.label) === 'package'
+                      ? t('review.label.sliderHint')
+                      : t('review.label.noNetContentHint')}
+                  </Text>
+                </GlassCard>
+              </BentoEntrance>
+            )}
 
             {getQuickChipGroups(aiCategory).length > 0 && (
               <BentoEntrance index={2}>
@@ -1062,42 +1270,25 @@ export default function ReviewScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, -1));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Calendar size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={dateKey}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setDateKey(txt);
-                        }}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.dateInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
                       <Pressable
-                        hitSlop={6}
                         onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, 1));
+                          hapticSelection();
+                          setPickerMode('date');
                         }}
-                        style={styles.stepIconBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickDate')}
+                        style={styles.dateInput}
                       >
-                        <ChevronRight size={16} color={colors.textSecondary} />
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {dateKey}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1115,42 +1306,25 @@ export default function ReviewScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, -30));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Clock size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={timeText}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setTimeText(txt);
-                        }}
-                        placeholder="HH:mm"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.timeInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
                       <Pressable
-                        hitSlop={6}
                         onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, 30));
+                          hapticSelection();
+                          setPickerMode('time');
                         }}
-                        style={styles.stepIconBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickTime')}
+                        style={styles.timeInput}
                       >
-                        <ChevronRight size={16} color={colors.textSecondary} />
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {formatTime12Hour(timeText, locale)}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1272,6 +1446,7 @@ export default function ReviewScreen() {
               },
             ]}
           >
+            {!draft.label && (
             <View style={styles.refineRow}>
               <TextInput
                 value={refineInstruction}
@@ -1327,6 +1502,7 @@ export default function ReviewScreen() {
                 )}
               </Pressable>
             </View>
+            )}
 
             {validationError && (
               <Text style={[styles.errorText, { color: colors.statusOver }]}>
@@ -1368,6 +1544,35 @@ export default function ReviewScreen() {
             </Pressable>
           </View>
         </KeyboardAvoidingView>
+        {pickerMode && (
+          <MealDateTimePicker
+            mode={pickerMode}
+            value={pickerValueFromState({ dateKey, timeText })}
+            maximumDate={pickerMaximumDate(pickerMode, { dateKey, timeText })}
+            locale={locale}
+            title={t(
+              pickerMode === 'date'
+                ? 'mealDetail.pickDate'
+                : 'mealDetail.pickTime',
+            )}
+            confirmLabel={t('common.confirm')}
+            cancelLabel={t('common.cancel')}
+            onCancel={() => setPickerMode(null)}
+            onConfirm={(selected) => {
+              const next = applyPickerConfirm(pickerMode, selected, {
+                dateKey,
+                timeText,
+              });
+              setPickerMode(null);
+              if (next) {
+                hapticSelection();
+                setValidationError(null);
+                setDateKey(next.dateKey);
+                setTimeText(next.timeText);
+              }
+            }}
+          />
+        )}
       </SafeAreaView>
     </View>
   );
@@ -1518,22 +1723,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     gap: 4,
   },
-  stepIconBtn: {
-    padding: 2,
-  },
   dateInput: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   timeInput: {
     flex: 1,
+    paddingVertical: 4,
+  },
+  dateTimeValue: {
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
-    paddingVertical: 2,
   },
   mealTypesRow: {
     flexDirection: 'row',
@@ -1637,6 +1838,30 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontSize: 16,
     fontWeight: '700',
+  },
+  labelBasisText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  labelPortionDisplayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  labelPortionPercent: {
+    fontSize: 34,
+    fontWeight: '800',
+    minWidth: 96,
+  },
+  labelPortionAmount: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  labelPortionKcal: {
+    fontSize: 12.5,
+    marginTop: 2,
   },
   assumptionText: {
     fontSize: 12,

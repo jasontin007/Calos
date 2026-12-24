@@ -1,20 +1,31 @@
 import { GoogleGenAI } from '@google/genai';
 import {
   FOOD_ANALYSIS_JSON_SCHEMA,
+  LABEL_ANALYSIS_JSON_SCHEMA,
+  PHOTO_ANALYSIS_JSON_SCHEMA,
+  type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
   type AnalyzeTextRequest,
   type FoodAnalysisResponse,
+  type LabelAnalysisResponse,
   type Locale,
+  type PhotoAnalysisResponse,
   type SourceKind,
 } from '@calos/shared';
 import { ApiError, type ThinkingLevel } from '../types.js';
-import { normalizeAnalysisResponse } from './normalize-analysis.js';
+import {
+  normalizeAnalysisResponse,
+  normalizeLabelResponse,
+  normalizePhotoResponse,
+} from './normalize-analysis.js';
 import { sanitizeUpstreamMessage } from './openai-compatible.js';
 import {
+  buildLabelUserPrompt,
   buildPhotoUserPrompt,
   buildRefineUserPrompt,
   buildTextUserPrompt,
+  getLabelSystemInstruction,
   getPhotoSystemInstruction,
   getRefineSystemInstruction,
   getTextSystemInstruction,
@@ -86,13 +97,15 @@ function isTimeoutError(error: unknown): boolean {
   return /timed?\s*out|abort/i.test(error.message);
 }
 
-async function runStructuredInteraction(params: {
+async function runStructuredInteraction<T>(params: {
   apiKey: string;
   model: string;
   thinkingLevel: ThinkingLevel;
   locale: Locale;
   defaultSourceKind: SourceKind;
   systemInstruction: string;
+  responseSchema?: unknown;
+  normalize?: (raw: unknown) => T;
   input:
     | string
     | Array<
@@ -100,7 +113,7 @@ async function runStructuredInteraction(params: {
         | { type: 'image'; data: string; mime_type: 'image/jpeg' | 'image/png' | 'image/webp' }
       >;
   timeoutMs?: number;
-}): Promise<FoodAnalysisResponse> {
+}): Promise<T> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
   const timeoutMs = params.timeoutMs ?? GEMINI_TIMEOUT_MS;
   const controller = new AbortController();
@@ -119,7 +132,7 @@ async function runStructuredInteraction(params: {
         response_format: {
           type: 'text',
           mime_type: 'application/json',
-          schema: FOOD_ANALYSIS_JSON_SCHEMA,
+          schema: params.responseSchema ?? FOOD_ANALYSIS_JSON_SCHEMA,
         },
       },
       {
@@ -140,10 +153,13 @@ async function runStructuredInteraction(params: {
       throw new ApiError(502, 'UPSTREAM_ERROR', 'AI model returned invalid JSON output');
     }
 
+    if (params.normalize) {
+      return params.normalize(parsedJson);
+    }
     return normalizeAnalysisResponse(parsedJson, {
       locale: params.locale,
       defaultSourceKind: params.defaultSourceKind,
-    });
+    }) as T;
   } catch (error) {
     if (error instanceof ApiError) {
       throw error;
@@ -167,15 +183,18 @@ export async function analyzeFoodPhotoWithGemini(params: {
   thinkingLevel: ThinkingLevel;
   request: AnalyzePhotoRequest;
   timeoutMs?: number;
-}): Promise<FoodAnalysisResponse> {
+}): Promise<PhotoAnalysisResponse> {
   const cleanBase64 = stripBase64DataUrl(params.request.imageBase64);
-  return runStructuredInteraction({
+  return runStructuredInteraction<PhotoAnalysisResponse>({
     apiKey: params.apiKey,
     model: params.model,
     thinkingLevel: params.thinkingLevel,
     locale: params.request.locale,
     defaultSourceKind: 'photo_food',
     systemInstruction: getPhotoSystemInstruction(params.request.locale),
+    responseSchema: PHOTO_ANALYSIS_JSON_SCHEMA,
+    normalize: (raw) =>
+      normalizePhotoResponse(raw, { locale: params.request.locale }),
     input: [
       {
         type: 'text',
@@ -201,7 +220,7 @@ export async function analyzeFoodTextWithGemini(params: {
   request: AnalyzeTextRequest;
   timeoutMs?: number;
 }): Promise<FoodAnalysisResponse> {
-  return runStructuredInteraction({
+  return runStructuredInteraction<FoodAnalysisResponse>({
     apiKey: params.apiKey,
     model: params.model,
     thinkingLevel: params.thinkingLevel,
@@ -246,7 +265,7 @@ export async function refineMealWithGemini(params: {
         ]
       : promptText;
 
-  return runStructuredInteraction({
+  return runStructuredInteraction<FoodAnalysisResponse>({
     apiKey: params.apiKey,
     model: params.model,
     thinkingLevel: params.thinkingLevel,
@@ -254,6 +273,42 @@ export async function refineMealWithGemini(params: {
     defaultSourceKind: params.request.currentMeal.sourceKind,
     systemInstruction: getRefineSystemInstruction(params.request.locale),
     input,
+    timeoutMs: params.timeoutMs,
+  });
+}
+
+export async function analyzeLabelPhotoWithGemini(params: {
+  apiKey: string;
+  model: string;
+  thinkingLevel: ThinkingLevel;
+  request: AnalyzeLabelRequest;
+  timeoutMs?: number;
+}): Promise<LabelAnalysisResponse> {
+  const cleanBase64 = stripBase64DataUrl(params.request.imageBase64);
+  return runStructuredInteraction<LabelAnalysisResponse>({
+    apiKey: params.apiKey,
+    model: params.model,
+    thinkingLevel: params.thinkingLevel,
+    locale: params.request.locale,
+    defaultSourceKind: 'photo_label',
+    systemInstruction: getLabelSystemInstruction(params.request.locale),
+    responseSchema: LABEL_ANALYSIS_JSON_SCHEMA,
+    normalize: (raw) =>
+      normalizeLabelResponse(raw, { locale: params.request.locale }),
+    input: [
+      {
+        type: 'text',
+        text: buildLabelUserPrompt({
+          locale: params.request.locale,
+          note: params.request.note,
+        }),
+      },
+      {
+        type: 'image',
+        data: cleanBase64,
+        mime_type: params.request.mimeType,
+      },
+    ],
     timeoutMs: params.timeoutMs,
   });
 }

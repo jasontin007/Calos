@@ -262,7 +262,7 @@ export function AiScanningOverlay({
           },
         ]}
       >
-        {mode === 'photo' && photoUri ? (
+        {mode !== 'text' && photoUri ? (
           <>
             <Image
               source={{ uri: photoUri }}

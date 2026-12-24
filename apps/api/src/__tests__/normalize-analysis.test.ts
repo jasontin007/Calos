@@ -35,6 +35,8 @@ describe('normalizeAnalysisResponse & Nutrition Label Recovery', () => {
       proteinG: 8.5,
       carbsG: 26,
       fatG: 7.2,
+      sugarG: null,
+      sodiumMg: null,
     });
     expect(normalized.totalCalories).toBe(210);
     expect(normalized.totalProteinG).toBe(8.5);
@@ -80,9 +82,12 @@ describe('normalizeAnalysisResponse & Nutrition Label Recovery', () => {
       },
     });
 
+    expect(result.resultType).toBe('food');
     expect(result.status).toBe('ok');
-    expect(result.items).toHaveLength(1);
-    expect(result.totalCalories).toBe(210);
+    if (result.resultType === 'food') {
+      expect(result.items).toHaveLength(1);
+      expect(result.totalCalories).toBe(210);
+    }
   });
 
   it('coerces stringified numbers, unit suffixes, kJ strings, and snake_case aliases', () => {
@@ -125,6 +130,8 @@ describe('normalizeAnalysisResponse & Nutrition Label Recovery', () => {
       proteinG: 4.5,
       carbsG: 32,
       fatG: 6.2,
+      sugarG: null,
+      sodiumMg: null,
     });
     expect(normalized.items[1]).toEqual({
       name: '脆片',
@@ -134,6 +141,8 @@ describe('normalizeAnalysisResponse & Nutrition Label Recovery', () => {
       proteinG: 2.5,
       carbsG: 1000,
       fatG: 3,
+      sugarG: null,
+      sodiumMg: null,
     });
     expect(normalized.totalCalories).toBe(370);
 

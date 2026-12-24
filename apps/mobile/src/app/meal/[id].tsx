@@ -24,8 +24,6 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Heart,
   Pencil,
@@ -47,6 +45,7 @@ import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
 import { FoodItemRow } from '../../components/FoodItemRow';
 import { GlassCard } from '../../components/GlassCard';
+import { MealDateTimePicker } from '../../components/MealDateTimePicker';
 import {
   StatusBanner,
   type StatusBannerKind,
@@ -63,7 +62,6 @@ import {
   resolveRefineSourceKind,
 } from '../../services/api-client';
 import {
-  hapticLight,
   hapticMedium,
   hapticSelection,
   hapticSuccess,
@@ -75,6 +73,13 @@ import {
   readThumbnailBase64,
   resolveThumbnailUri,
 } from '../../services/image-service';
+import {
+  applyPickerConfirm,
+  formatTime12Hour,
+  pickerMaximumDate,
+  pickerValueFromState,
+  type MealPickerMode,
+} from '../../services/meal-datetime-picker';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -116,16 +121,6 @@ function isValidTimeHHmm(timeHHmm: string): boolean {
   return h >= 0 && h <= 23 && m >= 0 && m <= 59;
 }
 
-function shiftDateKey(dateKey: string, deltaDays: number): string {
-  const baseKey = isValidCalendarDateKey(dateKey) ? dateKey.trim() : getLocalDateKey();
-  const parts = baseKey.split('-').map((n) => Number.parseInt(n, 10));
-  const [y, m, d] = parts;
-  const date = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(date.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 function extractTimeHHmm(iso: string): string {
   const parsed = new Date(iso);
@@ -135,15 +130,6 @@ function extractTimeHHmm(iso: string): string {
   return `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
 }
 
-function shiftTimeHHmm(hhmm: string, deltaMinutes: number): string {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  const baseHours = match ? Number.parseInt(match[1], 10) : 12;
-  const baseMinutes = match ? Number.parseInt(match[2], 10) : 0;
-  const total = (((baseHours * 60 + baseMinutes + deltaMinutes) % 1440) + 1440) % 1440;
-  const h = String(Math.floor(total / 60)).padStart(2, '0');
-  const m = String(total % 60).padStart(2, '0');
-  return `${h}:${m}`;
-}
 
 function combineDateKeyAndTime(dateKey: string, timeHHmm: string): string {
   const dateParts = dateKey.split('-').map((n) => Number.parseInt(n, 10));
@@ -244,6 +230,7 @@ export default function MealDetailScreen() {
   const [thumbValid, setThumbValid] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [showDateTime, setShowDateTime] = useState(false);
+  const [pickerMode, setPickerMode] = useState<MealPickerMode | null>(null);
   const [noteEditing, setNoteEditing] = useState(false);
   const [expandedItemIndex, setExpandedItemIndex] = useState<number | null>(null);
   const initialSnapshotRef = useRef<string | null>(null);
@@ -281,6 +268,8 @@ export default function MealDetailScreen() {
               baseProteinG: it.baseProteinG,
               baseCarbsG: it.baseCarbsG,
               baseFatG: it.baseFatG,
+              baseSugarG: it.baseSugarG,
+              baseSodiumMg: it.baseSodiumMg,
               sortOrder: it.sortOrder,
             }));
           setItems(loadedItems);
@@ -437,6 +426,7 @@ export default function MealDetailScreen() {
     try {
       const defaultPortion = locale === 'zh-TW' ? '1 份' : '1 serving';
       const currentMealPayload: FoodAnalysisResponse = {
+        resultType: 'food',
         status: 'ok',
         sourceKind: resolveRefineSourceKind(
           meal.sourceType,
@@ -459,12 +449,16 @@ export default function MealDetailScreen() {
             proteinG: scaled.proteinG,
             carbsG: scaled.carbsG,
             fatG: scaled.fatG,
+            sugarG: scaled.sugarG,
+            sodiumMg: scaled.sodiumMg,
           };
         }),
         totalCalories: totals.totalCalories,
         totalProteinG: totals.totalProteinG,
         totalCarbsG: totals.totalCarbsG,
         totalFatG: totals.totalFatG,
+        totalSugarG: totals.totalSugarG,
+        totalSodiumMg: totals.totalSodiumMg,
       };
 
       const imageBase64 = meal.photoLocalUri
@@ -503,6 +497,8 @@ export default function MealDetailScreen() {
           baseProteinG: it.proteinG,
           baseCarbsG: it.carbsG,
           baseFatG: it.fatG,
+          baseSugarG: it.sugarG,
+          baseSodiumMg: it.sodiumMg,
           sortOrder: idx,
         }))
       );
@@ -917,7 +913,7 @@ export default function MealDetailScreen() {
                         },
                       ]}
                     >
-                      {t(`today.${mealType}`)} · {metaDateLabel} {timeText}
+                      {t(`today.${mealType}`)} · {metaDateLabel} {formatTime12Hour(timeText, locale)}
                     </Text>
                     <Pencil
                       size={11}
@@ -973,6 +969,31 @@ export default function MealDetailScreen() {
                       </View>
                     ))}
                   </View>
+
+                  {(totals.totalSugarG !== null ||
+                    totals.totalSodiumMg !== null) && (
+                    <Text
+                      style={[
+                        styles.heroSource,
+                        {
+                          color: thumbValid
+                            ? 'rgba(255,255,255,0.85)'
+                            : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {[
+                        totals.totalSugarG !== null
+                          ? `${t('common.sugar')} ${totals.totalSugarG}g`
+                          : null,
+                        totals.totalSodiumMg !== null
+                          ? `${t('common.sodium')} ${totals.totalSodiumMg}mg`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  )}
 
                   <Text
                     style={[
@@ -1046,42 +1067,25 @@ export default function MealDetailScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, -1));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Calendar size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={dateKey}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setDateKey(txt);
-                        }}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.dateInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
                       <Pressable
-                        hitSlop={6}
                         onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, 1));
+                          hapticSelection();
+                          setPickerMode('date');
                         }}
-                        style={styles.stepIconBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickDate')}
+                        style={styles.dateInput}
                       >
-                        <ChevronRight size={16} color={colors.textSecondary} />
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {dateKey}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1096,42 +1100,25 @@ export default function MealDetailScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, -30));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Clock size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={timeText}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setTimeText(txt);
-                        }}
-                        placeholder="HH:mm"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.timeInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
                       <Pressable
-                        hitSlop={6}
                         onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, 30));
+                          hapticSelection();
+                          setPickerMode('time');
                         }}
-                        style={styles.stepIconBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickTime')}
+                        style={styles.timeInput}
                       >
-                        <ChevronRight size={16} color={colors.textSecondary} />
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {formatTime12Hour(timeText, locale)}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1408,6 +1395,35 @@ export default function MealDetailScreen() {
           </View>
           )}
         </KeyboardAvoidingView>
+        {pickerMode && (
+          <MealDateTimePicker
+            mode={pickerMode}
+            value={pickerValueFromState({ dateKey, timeText })}
+            maximumDate={pickerMaximumDate(pickerMode, { dateKey, timeText })}
+            locale={locale}
+            title={t(
+              pickerMode === 'date'
+                ? 'mealDetail.pickDate'
+                : 'mealDetail.pickTime',
+            )}
+            confirmLabel={t('common.confirm')}
+            cancelLabel={t('common.cancel')}
+            onCancel={() => setPickerMode(null)}
+            onConfirm={(selected) => {
+              const next = applyPickerConfirm(pickerMode, selected, {
+                dateKey,
+                timeText,
+              });
+              setPickerMode(null);
+              if (next) {
+                hapticSelection();
+                setValidationError(null);
+                setDateKey(next.dateKey);
+                setTimeText(next.timeText);
+              }
+            }}
+          />
+        )}
       </SafeAreaView>
     </View>
   );
@@ -1537,22 +1553,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     gap: 4,
   },
-  stepIconBtn: {
-    padding: 2,
-  },
   dateInput: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   timeInput: {
     flex: 1,
+    paddingVertical: 4,
+  },
+  dateTimeValue: {
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
-    paddingVertical: 2,
   },
   mealTypesRow: {
     flexDirection: 'row',

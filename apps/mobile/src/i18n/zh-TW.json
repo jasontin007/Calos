@@ -266,6 +266,8 @@
     "deleteConfirmTitle": "確定刪除此餐？",
     "deleteConfirmBody": "刪除後將從歷史紀錄與當日統計移除。",
     "loggedAt": "用餐時間",
+    "pickDate": "選擇日期",
+    "pickTime": "選擇時間",
     "sourceType": "來源方式",
     "missingPhoto": "找不到本機照片縮圖",
     "notFound": "找不到此筆餐點紀錄",

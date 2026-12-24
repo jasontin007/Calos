@@ -266,6 +266,8 @@
     "deleteConfirmTitle": "Delete this meal?",
     "deleteConfirmBody": "This meal will be removed from your daily log and history.",
     "loggedAt": "Logged At",
+    "pickDate": "Pick a date",
+    "pickTime": "Pick a time",
     "sourceType": "Source",
     "missingPhoto": "Local thumbnail unavailable",
     "notFound": "Meal not found",

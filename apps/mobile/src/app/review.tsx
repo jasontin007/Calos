@@ -21,8 +21,6 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Pencil,
   Plus,
@@ -51,6 +49,7 @@ import { BentoEntrance } from '../components/BentoEntrance';
 import { FoodItemRow } from '../components/FoodItemRow';
 import { LabelPortionSlider } from '../components/LabelPortionSlider';
 import { GlassCard } from '../components/GlassCard';
+import { MealDateTimePicker } from '../components/MealDateTimePicker';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import { generateUuidV4 } from '../db/client';
 import { createMeal } from '../db/repositories/mealsRepo';
@@ -72,7 +71,6 @@ import {
   snapLabelPortionValue,
 } from '../services/label-portion';
 import {
-  hapticLight,
   hapticMedium,
   hapticSelection,
   hapticSuccess,
@@ -82,7 +80,14 @@ import {
   resolveThumbnailUri,
   saveMealThumbnail,
 } from '../services/image-service';
-import { getLocalDateKey, useAppStore } from '../store/useAppStore';
+import {
+  applyPickerConfirm,
+  formatTime12Hour,
+  pickerMaximumDate,
+  pickerValueFromState,
+  type MealPickerMode,
+} from '../services/meal-datetime-picker';
+import { useAppStore } from '../store/useAppStore';
 import { useReviewDraftStore } from '../store/useReviewDraftStore';
 import { useToastStore } from '../store/useToastStore';
 import { useTheme } from '../theme/ThemeProvider';
@@ -124,17 +129,6 @@ function isValidTimeHHmm(timeHHmm: string): boolean {
   return h >= 0 && h <= 23 && m >= 0 && m <= 59;
 }
 
-function shiftDateKey(dateKey: string, deltaDays: number): string {
-  const baseKey = isValidCalendarDateKey(dateKey) ? dateKey.trim() : getLocalDateKey();
-  const parts = baseKey.split('-').map((n) => Number.parseInt(n, 10));
-  const [y, m, d] = parts;
-  const date = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0');
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(date.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 function extractTimeHHmm(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) {
@@ -142,16 +136,6 @@ function extractTimeHHmm(iso: string): string {
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
   return `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
-}
-
-function shiftTimeHHmm(hhmm: string, deltaMinutes: number): string {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  const baseHours = match ? Number.parseInt(match[1], 10) : 12;
-  const baseMinutes = match ? Number.parseInt(match[2], 10) : 0;
-  const total = (((baseHours * 60 + baseMinutes + deltaMinutes) % 1440) + 1440) % 1440;
-  const h = String(Math.floor(total / 60)).padStart(2, '0');
-  const m = String(total % 60).padStart(2, '0');
-  return `${h}:${m}`;
 }
 
 function combineDateKeyAndTime(dateKey: string, timeHHmm: string): string {
@@ -256,6 +240,7 @@ export default function ReviewScreen() {
     detail?: string | null;
   } | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [pickerMode, setPickerMode] = useState<MealPickerMode | null>(null);
   const savedOrDiscardedRef = useRef(false);
 
   const locale = profile?.locale ?? 'zh-TW';
@@ -1284,42 +1269,25 @@ export default function ReviewScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, -1));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Calendar size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={dateKey}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setDateKey(txt);
-                        }}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.dateInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
                       <Pressable
-                        hitSlop={6}
                         onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setDateKey((d) => shiftDateKey(d, 1));
+                          hapticSelection();
+                          setPickerMode('date');
                         }}
-                        style={styles.stepIconBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickDate')}
+                        style={styles.dateInput}
                       >
-                        <ChevronRight size={16} color={colors.textSecondary} />
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {dateKey}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1337,42 +1305,25 @@ export default function ReviewScreen() {
                         },
                       ]}
                     >
-                      <Pressable
-                        hitSlop={6}
-                        onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, -30));
-                        }}
-                        style={styles.stepIconBtn}
-                      >
-                        <ChevronLeft size={16} color={colors.textSecondary} />
-                      </Pressable>
                       <Clock size={14} color={colors.brandPrimary} />
-                      <TextInput
-                        value={timeText}
-                        onChangeText={(txt) => {
-                          setValidationError(null);
-                          setTimeText(txt);
-                        }}
-                        placeholder="HH:mm"
-                        placeholderTextColor={colors.textSecondary}
-                        style={[
-                          styles.timeInput,
-                          tabularNums(),
-                          { color: colors.textPrimary },
-                        ]}
-                      />
                       <Pressable
-                        hitSlop={6}
                         onPress={() => {
-                          hapticLight();
-                          setValidationError(null);
-                          setTimeText((v) => shiftTimeHHmm(v, 30));
+                          hapticSelection();
+                          setPickerMode('time');
                         }}
-                        style={styles.stepIconBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('mealDetail.pickTime')}
+                        style={styles.timeInput}
                       >
-                        <ChevronRight size={16} color={colors.textSecondary} />
+                        <Text
+                          style={[
+                            styles.dateTimeValue,
+                            tabularNums(),
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {formatTime12Hour(timeText, locale)}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1592,6 +1543,35 @@ export default function ReviewScreen() {
             </Pressable>
           </View>
         </KeyboardAvoidingView>
+        {pickerMode && (
+          <MealDateTimePicker
+            mode={pickerMode}
+            value={pickerValueFromState({ dateKey, timeText })}
+            maximumDate={pickerMaximumDate(pickerMode, { dateKey, timeText })}
+            locale={locale}
+            title={t(
+              pickerMode === 'date'
+                ? 'mealDetail.pickDate'
+                : 'mealDetail.pickTime',
+            )}
+            confirmLabel={t('common.confirm')}
+            cancelLabel={t('common.cancel')}
+            onCancel={() => setPickerMode(null)}
+            onConfirm={(selected) => {
+              const next = applyPickerConfirm(pickerMode, selected, {
+                dateKey,
+                timeText,
+              });
+              setPickerMode(null);
+              if (next) {
+                hapticSelection();
+                setValidationError(null);
+                setDateKey(next.dateKey);
+                setTimeText(next.timeText);
+              }
+            }}
+          />
+        )}
       </SafeAreaView>
     </View>
   );
@@ -1742,22 +1722,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     gap: 4,
   },
-  stepIconBtn: {
-    padding: 2,
-  },
   dateInput: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   timeInput: {
     flex: 1,
+    paddingVertical: 4,
+  },
+  dateTimeValue: {
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
-    paddingVertical: 2,
   },
   mealTypesRow: {
     flexDirection: 'row',

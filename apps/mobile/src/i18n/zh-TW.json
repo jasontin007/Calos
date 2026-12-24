@@ -268,6 +268,7 @@
     "loggedAt": "用餐時間",
     "pickDate": "選擇日期",
     "pickTime": "選擇時間",
+    "addNote": "加備註",
     "sourceType": "來源方式",
     "missingPhoto": "找不到本機照片縮圖",
     "notFound": "找不到此筆餐點紀錄",

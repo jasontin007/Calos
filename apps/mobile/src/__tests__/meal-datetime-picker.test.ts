@@ -5,6 +5,7 @@ import {
   dateToDateKey,
   dateToTimeHHmm,
   formatTime12Hour,
+  pickerLocale,
   pickerMaximumDate,
   pickerValueFromState,
 } from '../services/meal-datetime-picker';
@@ -81,6 +82,15 @@ describe('meal datetime picker helpers', () => {
     expect(formatTime12Hour('18:30', 'en')).toBe('6:30 PM');
     expect(formatTime12Hour('00:05', 'en')).toBe('12:05 AM');
     expect(formatTime12Hour('bad', 'zh-TW')).toBe('bad');
+  });
+
+  it('pins time wheel locale to en-US (AM/PM only), date keeps app locale', () => {
+    // zh locales make iOS show several day periods （凌晨/清晨/中午/晚上）;
+    // en-US has exactly AM/PM, so the wheel has two segments only.
+    expect(pickerLocale('time', 'zh-TW')).toBe('en-US');
+    expect(pickerLocale('time', 'en')).toBe('en-US');
+    expect(pickerLocale('date', 'zh-TW')).toBe('zh-TW');
+    expect(pickerLocale('date', 'en')).toBe('en');
   });
 });
 

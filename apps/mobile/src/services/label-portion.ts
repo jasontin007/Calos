@@ -21,12 +21,6 @@ import {
  */
 export type LabelPortionMode = 'package' | 'amount' | 'servings';
 
-export interface LabelPortionChip {
-  id: string;
-  /** Fraction (package), grams/ml (amount), or servings (servings). */
-  value: number;
-}
-
 export interface LabelSliderConfig {
   min: number;
   max: number;
@@ -58,41 +52,46 @@ export function defaultLabelPortionValue(
   }
 }
 
-export function labelPortionChips(
-  label: LabelAnalysisResponse
-): LabelPortionChip[] {
-  switch (labelPortionMode(label)) {
-    case 'package':
-      return [
-        { id: 'quarter', value: 0.25 },
-        { id: 'half', value: 0.5 },
-        { id: 'whole', value: 1 },
-      ];
-    case 'servings':
-      return [
-        { id: 'half_serving', value: 0.5 },
-        { id: 'one_serving', value: 1 },
-        { id: 'two_servings', value: 2 },
-      ];
-    case 'amount':
-      return [
-        { id: 'amount_50', value: 50 },
-        { id: 'amount_100', value: 100 },
-        { id: 'amount_200', value: 200 },
-      ];
-  }
-}
-
 export function labelSliderConfig(
   label: LabelAnalysisResponse
 ): LabelSliderConfig {
   switch (labelPortionMode(label)) {
     case 'package':
-      return { min: 0.05, max: 1, step: 0.05 };
+      return { min: 0.05, max: 1, step: 0.01 };
     case 'servings':
-      return { min: 0.25, max: 4, step: 0.25 };
+      return { min: 0.1, max: 4, step: 0.1 };
     case 'amount':
-      return { min: 10, max: 500, step: 10 };
+      return { min: 10, max: 500, step: 5 };
+  }
+}
+
+/**
+ * Common portion values the slider lightly magnetises to (tick marks),
+ * so quarter/half/whole etc. are easy to land on without buttons.
+ * The magnet only engages within a small threshold — free sliding
+ * past a tick is never blocked.
+ */
+export function labelSliderSnapPoints(
+  label: LabelAnalysisResponse
+): number[] {
+  switch (labelPortionMode(label)) {
+    case 'package':
+      return [0.25, 0.5, 0.75, 1];
+    case 'servings':
+      return [0.5, 1, 1.5, 2, 3, 4];
+    case 'amount':
+      return [50, 100, 150, 200, 300, 400, 500];
+  }
+}
+
+function snapThreshold(label: LabelAnalysisResponse): number {
+  switch (labelPortionMode(label)) {
+    case 'package':
+      return 0.03;
+    case 'servings':
+      return 0.08;
+    case 'amount':
+      return 8;
   }
 }
 
@@ -104,10 +103,66 @@ export function snapLabelPortionValue(
   if (!Number.isFinite(raw)) {
     return defaultLabelPortionValue(label);
   }
+  // Light magnet to common values first.
+  const threshold = snapThreshold(label);
+  for (const point of labelSliderSnapPoints(label)) {
+    if (Math.abs(raw - point) <= threshold) {
+      return point;
+    }
+  }
   const snapped = Math.round(raw / step) * step;
   const clamped = Math.min(max, Math.max(min, snapped));
   // Avoid 0.30000000000004-style slider values leaking into labels.
   return Math.round(clamped * 100) / 100;
+}
+
+export interface LabelPortionDisplay {
+  /** Percent shown live while sliding (of pack / one serving / 100g-ml basis). */
+  percent: number;
+  /** Corresponding amount, e.g. "75g", "1.5 份（45g）", "150g". */
+  amountText: string;
+}
+
+/**
+ * Live slider readout: percentage plus the corresponding amount.
+ * Package mode percent is of the whole pack; servings percent is of
+ * one serving; amount percent is of the 100g/ml label basis.
+ */
+export function labelPortionDisplay(
+  label: LabelAnalysisResponse,
+  value: number,
+  locale: Locale
+): LabelPortionDisplay {
+  const isZh = locale === 'zh-TW';
+  const factor = labelFactorForPortionValue(label, value);
+  const scaled = factor === null ? null : scaleLabelNutrition(label, factor);
+  const amount = formatAmount(
+    scaled?.consumedAmount ?? null,
+    scaled?.consumedUnit ?? null
+  );
+  switch (labelPortionMode(label)) {
+    case 'package':
+      return {
+        percent: Math.round(value * 100),
+        amountText: amount,
+      };
+    case 'servings': {
+      const servingsText = isZh
+        ? `${value} 份`
+        : `${value} serving${value === 1 ? '' : 's'}`;
+      return {
+        percent: Math.round(value * 100),
+        amountText: amount ? `${servingsText}（${amount}）` : servingsText,
+      };
+    }
+    case 'amount': {
+      const basis = labelBasisAmount(label);
+      return {
+        percent: Math.round(value),
+        amountText: formatAmount(value, basis?.unit ?? 'g'),
+      };
+    }
+  }
 }
 
 /** Basis factor for a portion value in the label's mode, or null. */

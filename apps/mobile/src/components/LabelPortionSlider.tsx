@@ -15,6 +15,8 @@ export interface LabelPortionSliderProps {
   step: number;
   onChange: (value: number) => void;
   accessibilityLabel?: string;
+  /** Common values shown as tick marks (light magnet handled by caller). */
+  snapPoints?: number[];
 }
 
 /**
@@ -28,6 +30,7 @@ export function LabelPortionSlider({
   step,
   onChange,
   accessibilityLabel,
+  snapPoints = [],
 }: LabelPortionSliderProps) {
   const { colors } = useTheme();
   const [trackWidth, setTrackWidth] = useState(0);
@@ -100,6 +103,28 @@ export function LabelPortionSlider({
           ]}
         />
       </View>
+      {trackWidth > 0 &&
+        snapPoints
+          .filter((point) => point >= min && point <= max)
+          .map((point) => {
+            const tickRatio = max > min ? (point - min) / (max - min) : 0;
+            const active = value === point;
+            return (
+              <View
+                key={point}
+                pointerEvents="none"
+                style={[
+                  styles.tick,
+                  {
+                    backgroundColor: active
+                      ? colors.brandPrimary
+                      : colors.textSecondary,
+                    left: Math.max(0, tickRatio * trackWidth - 2),
+                  },
+                ]}
+              />
+            );
+          })}
       <View
         pointerEvents="none"
         style={[
@@ -130,6 +155,14 @@ const styles = StyleSheet.create({
   fill: {
     height: '100%',
     borderRadius: RADII.pill,
+  },
+  tick: {
+    position: 'absolute',
+    width: 4,
+    height: 12,
+    borderRadius: 2,
+    top: 12,
+    opacity: 0.55,
   },
   thumb: {
     position: 'absolute',

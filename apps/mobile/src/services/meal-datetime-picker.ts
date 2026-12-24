@@ -108,15 +108,85 @@ export function applyAndroidPickerEvent(
 }
 
 /**
- * Locale handed to the native picker.
- * Date mode follows the app language so the calendar stays localised.
- * Time mode is pinned to en-US: zh locales give iOS several day-period
- * segments （凌晨/清晨/上午/中午/下午/晚上） on the spinner wheel, while
- * en-US has exactly two (AM/PM). The wheel therefore shows AM/PM; the
- * app's own display text stays 上午/下午 via formatTime12Hour.
+ * Locale handed to the native date picker: follows the app language so the
+ * calendar stays localised. Time mode no longer uses the native picker —
+ * zh locales give iOS several day-period segments （凌晨/清晨/上午/中午/
+ * 下午/晚上） and en-US shows AM/PM, so the time wheel is custom-built to
+ * show exactly 上午/下午 (see TimeWheelValue below).
  */
 export function pickerLocale(mode: MealPickerMode, appLocale: string): string {
-  return mode === 'time' ? 'en-US' : appLocale;
+  void mode;
+  return appLocale;
+}
+
+export type DayPeriod = 'am' | 'pm';
+
+/** Draft value of the custom three-column time wheel. */
+export interface TimeWheelValue {
+  period: DayPeriod;
+  /** 1–12 */
+  hour12: number;
+  /** 0–59 */
+  minute: number;
+}
+
+/** Day-period column labels: zh 上午/下午， others AM/PM. Exactly two. */
+export function dayPeriodLabels(locale: string): [string, string] {
+  return locale.toLowerCase().startsWith('zh') ? ['上午', '下午'] : ['AM', 'PM'];
+}
+
+/** 12-hour wheel hour to 24-hour: 上午12→0, 下午12→12, 下午6→18. */
+export function wheelHour24(period: DayPeriod, hour12: number): number {
+  const h = ((Math.trunc(hour12) - 1) % 12 + 12) % 12 + 1;
+  if (period === 'am') return h === 12 ? 0 : h;
+  return h === 12 ? 12 : h + 12;
+}
+
+export function timeWheelFromDate(date: Date): TimeWheelValue {
+  const hours24 = date.getHours();
+  return {
+    period: hours24 >= 12 ? 'pm' : 'am',
+    hour12: hours24 % 12 === 0 ? 12 : hours24 % 12,
+    minute: date.getMinutes(),
+  };
+}
+
+/** Apply a wheel draft onto the base date, keeping its calendar day. */
+export function dateFromTimeWheel(base: Date, wheel: TimeWheelValue): Date {
+  const minute = Math.min(59, Math.max(0, Math.trunc(wheel.minute)));
+  return new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate(),
+    wheelHour24(wheel.period, wheel.hour12),
+    minute,
+    0,
+    0,
+  );
+}
+
+/** Clamp a confirmed draft to the maximum selectable moment, if any. */
+export function clampDraftToMaximum(draft: Date, maximumDate?: Date): Date {
+  if (maximumDate && draft.getTime() > maximumDate.getTime()) {
+    return new Date(maximumDate.getTime());
+  }
+  return draft;
+}
+
+/** Scroll offset that centres wheel row `index`. */
+export function wheelOffsetForIndex(index: number, itemHeight: number): number {
+  return index * itemHeight;
+}
+
+/** Nearest wheel row index for a scroll offset, clamped to the column. */
+export function wheelIndexFromOffset(
+  offset: number,
+  itemHeight: number,
+  count: number,
+): number {
+  if (count <= 0 || itemHeight <= 0) return 0;
+  const index = Math.round(offset / itemHeight);
+  return Math.min(count - 1, Math.max(0, index));
 }
 
 /**

@@ -274,9 +274,7 @@
     "notFound": "找不到此筆餐點紀錄",
     "discardTitle": "放棄尚未儲存的變更？",
     "discardBody": "返回後此次修改不會保存。",
-    "discardConfirm": "放棄變更",
-    "sheetTitle": "用餐日期",
-    "timeLabel": "時間"
+    "discardConfirm": "放棄變更"
   },
   "trends": {
     "eyebrow": "本週洞察",

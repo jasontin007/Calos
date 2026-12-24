@@ -206,3 +206,109 @@ export function formatTime12Hour(timeHHmm: string, locale: string): string {
   }
   return `${hours12}:${minutes} ${isPm ? 'PM' : 'AM'}`;
 }
+
+/** One cell of the custom mini calendar; null cells pad the first week. */
+export interface CalendarCell {
+  day: number;
+  dateKey: string;
+  isToday: boolean;
+  isSelected: boolean;
+  /** Future days are disabled: meals are records, not plans. */
+  disabled: boolean;
+}
+
+/**
+ * Build the grid for one month (Sunday-first weeks). Leading nulls align
+ * the 1st under its weekday; no trailing padding (rows wrap naturally).
+ */
+export function buildCalendarMonth(
+  year: number,
+  monthIndex: number,
+  selectedDateKey: string,
+  now: Date = new Date(),
+): (CalendarCell | null)[] {
+  const first = new Date(year, monthIndex, 1);
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const todayKey = dateToDateKey(now);
+  const cells: (CalendarCell | null)[] = Array.from(
+    { length: first.getDay() },
+    () => null,
+  );
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const dateKey = dateToDateKey(new Date(year, monthIndex, day));
+    cells.push({
+      day,
+      dateKey,
+      isToday: dateKey === todayKey,
+      isSelected: dateKey === selectedDateKey,
+      disabled: dateKey > todayKey,
+    });
+  }
+  return cells;
+}
+
+/** Shift a (year, monthIndex) pair by whole months, wrapping years. */
+export function shiftMonth(
+  year: number,
+  monthIndex: number,
+  delta: number,
+): { year: number; monthIndex: number } {
+  const total = year * 12 + monthIndex + delta;
+  return { year: Math.floor(total / 12), monthIndex: ((total % 12) + 12) % 12 };
+}
+
+/** Next-month arrow is disabled once the calendar shows the current month. */
+export function canGoNextMonth(
+  year: number,
+  monthIndex: number,
+  now: Date = new Date(),
+): boolean {
+  return year * 12 + monthIndex < now.getFullYear() * 12 + now.getMonth();
+}
+
+/** Calendar header: zh "2026年12月", others "December 2026". */
+export function formatMonthTitle(
+  year: number,
+  monthIndex: number,
+  locale: string,
+): string {
+  if (locale.toLowerCase().startsWith('zh')) {
+    return `${year}年${monthIndex + 1}月`;
+  }
+  return new Date(year, monthIndex, 1).toLocaleDateString(locale, {
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+/** Sunday-first weekday header labels. */
+export function weekdayLabels(locale: string): string[] {
+  return locale.toLowerCase().startsWith('zh')
+    ? ['日', '一', '二', '三', '四', '五', '六']
+    : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+}
+
+/**
+ * Combine the sheet draft (picked day + wheel time) into the confirmed
+ * moment, clamped so a meal dated today cannot be saved in the future.
+ */
+export function sheetDraftToDate(
+  dateKey: string,
+  wheel: TimeWheelValue,
+  now: Date = new Date(),
+): Date {
+  const base = pickerValueFromState({ dateKey, timeText: '00:00' }, now);
+  return clampDraftToMaximum(dateFromTimeWheel(base, wheel), now);
+}
+
+/** Whether the sheet draft differs from the value it opened with. */
+export function sheetDraftChanged(
+  initial: Date,
+  dateKey: string,
+  wheel: TimeWheelValue,
+): boolean {
+  return (
+    dateKey !== dateToDateKey(initial) ||
+    dateToTimeHHmm(dateFromTimeWheel(initial, wheel)) !== dateToTimeHHmm(initial)
+  );
+}

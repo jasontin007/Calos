@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import {
   FOOD_ANALYSIS_JSON_SCHEMA,
   LABEL_ANALYSIS_JSON_SCHEMA,
+  PHOTO_ANALYSIS_JSON_SCHEMA,
   type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
@@ -9,12 +10,14 @@ import {
   type FoodAnalysisResponse,
   type LabelAnalysisResponse,
   type Locale,
+  type PhotoAnalysisResponse,
   type SourceKind,
 } from '@calos/shared';
 import { ApiError, type ThinkingLevel } from '../types.js';
 import {
   normalizeAnalysisResponse,
   normalizeLabelResponse,
+  normalizePhotoResponse,
 } from './normalize-analysis.js';
 import { sanitizeUpstreamMessage } from './openai-compatible.js';
 import {
@@ -180,15 +183,18 @@ export async function analyzeFoodPhotoWithGemini(params: {
   thinkingLevel: ThinkingLevel;
   request: AnalyzePhotoRequest;
   timeoutMs?: number;
-}): Promise<FoodAnalysisResponse> {
+}): Promise<PhotoAnalysisResponse> {
   const cleanBase64 = stripBase64DataUrl(params.request.imageBase64);
-  return runStructuredInteraction<FoodAnalysisResponse>({
+  return runStructuredInteraction<PhotoAnalysisResponse>({
     apiKey: params.apiKey,
     model: params.model,
     thinkingLevel: params.thinkingLevel,
     locale: params.request.locale,
     defaultSourceKind: 'photo_food',
     systemInstruction: getPhotoSystemInstruction(params.request.locale),
+    responseSchema: PHOTO_ANALYSIS_JSON_SCHEMA,
+    normalize: (raw) =>
+      normalizePhotoResponse(raw, { locale: params.request.locale }),
     input: [
       {
         type: 'text',

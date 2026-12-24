@@ -9,6 +9,7 @@ import {
   type FoodAnalysisResponse,
   type LabelAnalysisResponse,
   type Locale,
+  type PhotoAnalysisResponse,
 } from '@calos/shared';
 
 function sleep(ms: number): Promise<void> {
@@ -18,6 +19,7 @@ function sleep(ms: number): Promise<void> {
 
 function buildNotFoodResponse(locale: Locale): FoodAnalysisResponse {
   return recomputeAnalysisTotals({
+    resultType: 'food',
     status: 'not_food',
     sourceKind: 'photo_food',
     mealTitle: locale === 'zh-TW' ? '非食物圖片' : 'Not food',
@@ -38,44 +40,10 @@ function buildNotFoodResponse(locale: Locale): FoodAnalysisResponse {
   });
 }
 
-function buildLabelResponse(locale: Locale): FoodAnalysisResponse {
-  const isZh = locale === 'zh-TW';
-  return recomputeAnalysisTotals({
-    status: 'ok',
-    sourceKind: 'photo_label',
-    mealTitle: isZh ? '無糖高纖豆漿（營養標示）' : 'Unsweetened Soy Milk (Nutrition Label)',
-    suggestedMealType: 'breakfast',
-    confidence: 'high',
-    category: 'packaged',
-    assumption: isZh ? '按包裝標示每份份量換算' : 'Based on the labelled serving size',
-    items: [
-      {
-        name: isZh ? '無糖高纖豆漿' : 'Unsweetened High-Fiber Soy Milk',
-        portionLabel: isZh ? '1 瓶 (400ml)' : '1 bottle (400ml)',
-        estimatedGrams: 400,
-        calories: 162,
-        proteinG: 14.4,
-        carbsG: 10.8,
-        fatG: 7.2,
-        sugarG: 1.6,
-        sodiumMg: 160,
-      },
-    ],
-    totalCalories: 0,
-    totalProteinG: 0,
-    totalCarbsG: 0,
-    totalFatG: 0,
-    totalSugarG: null,
-    totalSodiumMg: null,
-    notes: isZh
-      ? 'Mock 模式：依包裝營養標示每份 400ml 換算整瓶數值。'
-      : 'Mock mode: Transcribed from packaged nutrition facts label (400ml bottle).',
-  });
-}
-
 function buildLatteResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'): FoodAnalysisResponse {
   const isZh = locale === 'zh-TW';
   return recomputeAnalysisTotals({
+    resultType: 'food',
     status: 'ok',
     sourceKind,
     mealTitle: isZh ? '冰拿鐵與可頌' : 'Iced Latte & Butter Croissant',
@@ -125,6 +93,7 @@ function buildTeaDrinkResponse(
 ): FoodAnalysisResponse {
   const isZh = locale === 'zh-TW';
   return recomputeAnalysisTotals({
+    resultType: 'food',
     status: 'ok',
     sourceKind,
     mealTitle: isZh ? '手搖茉莉綠茶（正常糖）' : 'Hand-shaken Jasmine Green Tea (Regular Sugar)',
@@ -160,6 +129,7 @@ function buildTeaDrinkResponse(
 function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'): FoodAnalysisResponse {
   const isZh = locale === 'zh-TW';
   return recomputeAnalysisTotals({
+    resultType: 'food',
     status: 'ok',
     sourceKind,
     mealTitle: isZh ? '滷雞腿便當與配菜' : 'Braised Chicken Drumstick Bento',
@@ -228,6 +198,7 @@ function buildBentoResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'
 function buildSaladBowlResponse(locale: Locale, sourceKind: 'photo_food' | 'text_ai'): FoodAnalysisResponse {
   const isZh = locale === 'zh-TW';
   return recomputeAnalysisTotals({
+    resultType: 'food',
     status: 'ok',
     sourceKind,
     mealTitle: isZh ? '舒肥雞胸藜麥沙拉碗' : 'Grilled Chicken Quinoa Salad Bowl',
@@ -477,7 +448,7 @@ export function applyPortionAndPrepModifiers(
 export async function mockAnalyzePhoto(
   req: AnalyzePhotoRequest,
   delayMs: number
-): Promise<FoodAnalysisResponse> {
+): Promise<PhotoAnalysisResponse> {
   await sleep(delayMs);
 
   const rawNote = req.note ?? '';
@@ -492,11 +463,20 @@ export async function mockAnalyzePhoto(
     return buildNotFoodResponse(req.locale);
   }
 
+  // Unified photo mock: a label hint routes to the label branch
+  // (including its unclear shape), everything else estimates food.
+  if (
+    hint.includes('營養標示') ||
+    hint.includes('營養標籤') ||
+    hint.includes('標籤') ||
+    hint.includes('label')
+  ) {
+    return mockAnalyzeLabel(req, 0);
+  }
+
   let baseMeal: FoodAnalysisResponse;
 
-  if (hint.includes('營養標示') || hint.includes('label')) {
-    baseMeal = buildLabelResponse(req.locale);
-  } else if (hint.includes('雞腿') || hint.includes('便當') || hint.includes('bento')) {
+  if (hint.includes('雞腿') || hint.includes('便當') || hint.includes('bento')) {
     baseMeal = buildBentoResponse(req.locale, 'photo_food');
   } else if (hint.includes('沙拉') || hint.includes('salad') || hint.includes('雞胸')) {
     baseMeal = buildSaladBowlResponse(req.locale, 'photo_food');
@@ -568,7 +548,8 @@ export async function mockAnalyzeText(
   } else {
     const isZh = req.locale === 'zh-TW';
     baseMeal = recomputeAnalysisTotals({
-      status: 'ok',
+      resultType: 'food',
+    status: 'ok',
       sourceKind: 'text_ai',
       mealTitle: rawText.length > 36 ? `${rawText.slice(0, 36)}...` : rawText,
       suggestedMealType: 'lunch',
@@ -631,6 +612,7 @@ export async function mockAnalyzeLabel(
 
   if (hint.includes('unclear') || hint.includes('模糊') || hint.includes('唔清')) {
     return {
+      resultType: 'label',
       status: 'unclear',
       sourceKind: 'photo_label',
       productName: null,
@@ -655,6 +637,7 @@ export async function mockAnalyzeLabel(
   }
 
   return {
+    resultType: 'label',
     status: 'ok',
     sourceKind: 'photo_label',
     productName: isZh ? '燕麥餅乾' : 'Oat Biscuits',

@@ -23,7 +23,7 @@ describe('mock analyzer category/assumption', () => {
     expect(res.assumption).toContain('正常飯量');
   });
 
-  it('classifies nutrition label photos as packaged', async () => {
+  it('routes nutrition label photos to the label branch', async () => {
     const res = await mockAnalyzePhoto(
       {
         imageBase64: 'aGVsbG8=',
@@ -33,7 +33,8 @@ describe('mock analyzer category/assumption', () => {
       },
       0
     );
-    expect(res.category).toBe('packaged');
+    expect(res.resultType).toBe('label');
+    expect(res.sourceKind).toBe('photo_label');
   });
 
   it('defaults unknown meals to other', async () => {

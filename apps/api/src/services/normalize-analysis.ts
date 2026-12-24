@@ -11,6 +11,7 @@ import {
   type Locale,
   type MealCategory,
   type MealType,
+  type PhotoAnalysisResponse,
   type SourceKind,
 } from '@calos/shared';
 import { ApiError } from '../types.js';
@@ -462,6 +463,7 @@ export function normalizeAnalysisResponse(
       : undefined);
 
   const candidate = {
+    resultType: 'food' as const,
     status,
     sourceKind,
     mealTitle,
@@ -685,6 +687,7 @@ export function normalizeLabelResponse(
 
   if (status === 'unclear') {
     const candidate = {
+      resultType: 'label' as const,
       status,
       sourceKind: 'photo_label' as const,
       productName,
@@ -735,6 +738,7 @@ export function normalizeLabelResponse(
   const netContentUnit = net.unit;
 
   const candidate = {
+    resultType: 'label' as const,
     status,
     sourceKind: 'photo_label' as const,
     productName,
@@ -781,4 +785,55 @@ export function normalizeLabelResponse(
     );
   }
   return validated.data;
+}
+
+/**
+ * Route a unified photo model output to the label or food branch.
+ * The model's explicit resultType wins; fallbacks cover models that
+ * omit it: a photo_label sourceKind or label-only fields (basis /
+ * netContent / servingsPerPackage) mean it transcribed a label.
+ * A label branch then goes through normalizeLabelResponse, so an
+ * unreadable label becomes unclear with every number stripped —
+ * never estimated food numbers.
+ */
+export function isLabelPhotoRaw(raw: unknown): boolean {
+  if (!isRecord(raw)) {
+    return false;
+  }
+  const resultType = pickString(raw.resultType, raw.result_type)?.toLowerCase();
+  if (resultType === 'label') return true;
+  if (resultType === 'food') return false;
+  if (
+    raw.basis !== undefined ||
+    raw.netContent !== undefined ||
+    raw.net_content !== undefined ||
+    raw.servingsPerPackage !== undefined ||
+    raw.servings_per_package !== undefined
+  ) {
+    return true;
+  }
+  const sourceKind = pickString(raw.sourceKind, raw.source_kind)?.toLowerCase();
+  if (sourceKind === 'photo_label' || sourceKind === 'label' || sourceKind === 'nutrition_label') {
+    // A food-shaped reply (mealTitle / items) stays on the food branch
+    // so its recovery logic can synthesize the item; a bare label
+    // transcription shape routes to the label branch.
+    const hasFoodShape =
+      pickString(raw.mealTitle, raw.meal_title) !== undefined ||
+      (Array.isArray(raw.items) && raw.items.length > 0);
+    return !hasFoodShape;
+  }
+  return false;
+}
+
+export function normalizePhotoResponse(
+  raw: unknown,
+  context: { locale: Locale }
+): PhotoAnalysisResponse {
+  if (isLabelPhotoRaw(raw)) {
+    return normalizeLabelResponse(raw, context);
+  }
+  return normalizeAnalysisResponse(raw, {
+    locale: context.locale,
+    defaultSourceKind: 'photo_food',
+  });
 }

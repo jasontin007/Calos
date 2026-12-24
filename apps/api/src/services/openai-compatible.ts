@@ -6,6 +6,7 @@ import {
   type FoodAnalysisResponse,
   type LabelAnalysisResponse,
   type Locale,
+  type PhotoAnalysisResponse,
   type SourceKind,
 } from '@calos/shared';
 import { ApiError } from '../types.js';
@@ -13,6 +14,7 @@ import { GEMINI_TIMEOUT_MS, stripBase64DataUrl } from './gemini.js';
 import {
   normalizeAnalysisResponse,
   normalizeLabelResponse,
+  normalizePhotoResponse,
 } from './normalize-analysis.js';
 import {
   buildLabelUserPrompt,
@@ -77,6 +79,16 @@ const LABEL_JSON_CONTRACT_INSTRUCTION = [
   '  "notes": string (optional)',
   '}',
   'Transcribe only numbers printed on the label. Every value you cannot read MUST be null; if the basis or energy cannot be read, status MUST be "unclear" with all numeric fields null. All numeric fields MUST be JSON numbers or null (not strings).',
+].join('\n');
+
+const PHOTO_JSON_CONTRACT_INSTRUCTION = [
+  'Return ONLY a single valid JSON object (no markdown fences, no commentary). First classify the image, then fill ONLY the matching branch:',
+  'LABEL branch (nutrition label visible/readable, or present but unreadable):',
+  '{ "resultType": "label", "status": "ok" | "unclear", "sourceKind": "photo_label", "productName": string | null, "basis": "per_100g" | "per_100ml" | "per_serving" | null, "servingSize": number | null, "servingUnit": "g" | "ml" | null, "servingsPerPackage": number | null, "netContent": number | null, "netContentUnit": "g" | "ml" | null, "calories": number | null, "energyKj": number | null, "proteinG": number | null, "carbsG": number | null, "sugarG": number | null, "fatG": number | null, "sodiumMg": number | null, "suggestedMealType": "breakfast" | "lunch" | "dinner" | "snack", "confidence": "high" | "medium" | "low", "notes": string (optional) }',
+  'Transcribe only printed label numbers; unreadable label -> status "unclear" with all numeric fields null, never estimate.',
+  'FOOD branch (food/drink, non-food, or unidentifiable):',
+  '{ "resultType": "food", "status": "ok" | "not_food" | "unclear", "sourceKind": "photo_food", "mealTitle": string, "suggestedMealType": "breakfast" | "lunch" | "dinner" | "snack", "confidence": "high" | "medium" | "low", "category": "drink" | "rice_noodle" | "two_dish" | "soup_noodle" | "dim_sum" | "packaged" | "other", "assumption": string, "items": [{ "name": string, "portionLabel": string, "estimatedGrams": number, "calories": number, "proteinG": number, "carbsG": number, "fatG": number, "sugarG": null, "sodiumMg": null }], "notes": string (optional) }',
+  'Whenever food status is "ok", items MUST contain at least 1 item. All numeric fields MUST be JSON numbers or null (not strings).',
 ].join('\n');
 
 export interface OpenAICompatibleParams {
@@ -404,13 +416,16 @@ async function runChatCompletion<T>(params: {
 
 export async function analyzeFoodPhotoWithOpenAICompatible(
   params: OpenAICompatibleParams & { request: AnalyzePhotoRequest }
-): Promise<FoodAnalysisResponse> {
+): Promise<PhotoAnalysisResponse> {
   const cleanBase64 = stripBase64DataUrl(params.request.imageBase64);
-  return runChatCompletion<FoodAnalysisResponse>({
+  return runChatCompletion<PhotoAnalysisResponse>({
     config: params,
     locale: params.request.locale,
     defaultSourceKind: 'photo_food',
     systemInstruction: getPhotoSystemInstruction(params.request.locale),
+    jsonContract: PHOTO_JSON_CONTRACT_INSTRUCTION,
+    normalize: (raw) =>
+      normalizePhotoResponse(raw, { locale: params.request.locale }),
     userContent: [
       {
         type: 'text',

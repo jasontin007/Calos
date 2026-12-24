@@ -25,7 +25,7 @@ import { RADII, SPACING } from '../theme/tokens';
 import { GlassCard } from './GlassCard';
 
 export interface AiScanningOverlayProps {
-  mode: 'photo' | 'label' | 'text';
+  mode: 'photo' | 'text';
   photoUri?: string | null;
   textPreview?: string | null;
   compact?: boolean;

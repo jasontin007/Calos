@@ -51,6 +51,10 @@ export type AnalyzedFoodItem = z.infer<typeof AnalyzedFoodItemSchema>;
 
 export const FoodAnalysisResponseSchema = z
   .object({
+    // Discriminator for the unified photo endpoint: 'food' = estimated
+    // meal, 'label' = transcribed nutrition label (see label.ts).
+    // Defaults so older responses without it still parse.
+    resultType: z.literal('food').default('food'),
     status: AnalysisStatusSchema,
     sourceKind: SourceKindSchema,
     mealTitle: z.string().trim(),
@@ -144,6 +148,7 @@ export const FOOD_ANALYSIS_JSON_SCHEMA = {
     'items',
   ],
   properties: {
+    resultType: { type: 'string', enum: ['food'] },
     status: { type: 'string', enum: ['ok', 'not_food', 'unclear'] },
     sourceKind: { type: 'string', enum: ['photo_food', 'photo_label', 'text_ai'] },
     mealTitle: { type: 'string' },

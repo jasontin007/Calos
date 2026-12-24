@@ -135,6 +135,7 @@ describe('meal-math calculations', () => {
 
   it('recomputeAnalysisTotals sums items for ok responses and normalizes not_food and unclear', () => {
     const okRaw: FoodAnalysisResponse = {
+      resultType: 'food',
       status: 'ok',
       sourceKind: 'photo_food',
       mealTitle: 'Chicken Bento',
@@ -182,6 +183,7 @@ describe('meal-math calculations', () => {
     expect(okRaw.totalCalories).toBe(9999);
 
     const notFoodRaw: FoodAnalysisResponse = {
+      resultType: 'food',
       status: 'not_food',
       sourceKind: 'photo_food',
       mealTitle: '   ',
@@ -219,6 +221,7 @@ describe('meal-math calculations', () => {
     expect(recomputedNotFood.mealTitle).toBe('Not food');
 
     const unclearRaw: FoodAnalysisResponse = {
+      resultType: 'food',
       status: 'unclear',
       sourceKind: 'photo_food',
       mealTitle: '',

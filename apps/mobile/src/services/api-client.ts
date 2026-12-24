@@ -3,6 +3,7 @@ import {
   FoodAnalysisResponseSchema,
   HealthResponseSchema,
   LabelAnalysisResponseSchema,
+  PhotoAnalysisResponseSchema,
   QuotaResponseSchema,
   type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
@@ -12,6 +13,7 @@ import {
   type HealthResponse,
   type LabelAnalysisResponse,
   type MealSourceType,
+  type PhotoAnalysisResponse,
   type QuotaResponse,
   type SourceKind,
 } from '@calos/shared';
@@ -233,12 +235,12 @@ async function requestJson<T>(
 export async function analyzePhoto(
   config: ApiClientConfig,
   payload: AnalyzePhotoRequest
-): Promise<FoodAnalysisResponse> {
+): Promise<PhotoAnalysisResponse> {
   return requestJson(
     config,
     '/api/v1/analyze/photo',
     { method: 'POST', body: payload },
-    (data) => FoodAnalysisResponseSchema.parse(data)
+    (data) => PhotoAnalysisResponseSchema.parse(data)
   );
 }
 

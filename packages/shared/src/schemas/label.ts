@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   ConfidenceSchema,
+  FOOD_ANALYSIS_JSON_SCHEMA,
+  FoodAnalysisResponseSchema,
   ImageMimeTypeSchema,
   LocaleSchema,
   MealTypeSchema,
@@ -30,6 +32,7 @@ const NullablePositive = z.number().finite().positive().nullable().default(null)
 
 export const LabelAnalysisResponseSchema = z
   .object({
+    resultType: z.literal('label').default('label'),
     status: LabelStatusSchema,
     sourceKind: z.literal('photo_label').default('photo_label'),
     /** Product name as printed, when visible. */
@@ -107,6 +110,7 @@ export const LABEL_ANALYSIS_JSON_SCHEMA = {
   type: 'object',
   required: ['status', 'sourceKind'],
   properties: {
+    resultType: { type: 'string', enum: ['label'] },
     status: { type: 'string', enum: ['ok', 'unclear'] },
     sourceKind: { type: 'string', enum: ['photo_label'] },
     productName: { type: 'string' },
@@ -129,5 +133,39 @@ export const LABEL_ANALYSIS_JSON_SCHEMA = {
     },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     notes: { type: 'string' },
+  },
+} as const;
+
+/**
+ * Unified photo analysis (影相自動偵測): one model call classifies the
+ * image and either estimates the food ('food') or transcribes the
+ * nutrition label ('label'). `resultType` is the discriminator; it
+ * defaults on both branches so older payloads still parse.
+ */
+export const PhotoAnalysisResponseSchema = z.union([
+  LabelAnalysisResponseSchema,
+  FoodAnalysisResponseSchema,
+]);
+export type PhotoAnalysisResponse = z.infer<typeof PhotoAnalysisResponseSchema>;
+
+/**
+ * Merged structured-output schema for the unified photo call: the model
+ * fills the food fields OR the label fields depending on resultType.
+ * Only resultType/status/sourceKind are required; normalization routes
+ * and validates the branch (label ok requires basis + energy, otherwise
+ * it is downgraded to unclear with numbers stripped).
+ */
+export const PHOTO_ANALYSIS_JSON_SCHEMA = {
+  type: 'object',
+  required: ['resultType', 'status', 'sourceKind'],
+  properties: {
+    ...FOOD_ANALYSIS_JSON_SCHEMA.properties,
+    ...LABEL_ANALYSIS_JSON_SCHEMA.properties,
+    resultType: { type: 'string', enum: ['food', 'label'] },
+    status: { type: 'string', enum: ['ok', 'not_food', 'unclear'] },
+    sourceKind: {
+      type: 'string',
+      enum: ['photo_food', 'photo_label', 'text_ai'],
+    },
   },
 } as const;

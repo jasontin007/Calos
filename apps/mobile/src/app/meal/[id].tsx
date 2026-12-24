@@ -426,6 +426,7 @@ export default function MealDetailScreen() {
     try {
       const defaultPortion = locale === 'zh-TW' ? '1 份' : '1 serving';
       const currentMealPayload: FoodAnalysisResponse = {
+        resultType: 'food',
         status: 'ok',
         sourceKind: resolveRefineSourceKind(
           meal.sourceType,

@@ -113,6 +113,23 @@ export async function hideFrequentMeal(
   return hidden;
 }
 
+/**
+ * Undo a hide: remove the normalized title from the hidden list so
+ * the card is suggested again (the 5-second toast Undo on Today).
+ */
+export async function unhideFrequentMeal(
+  db: DbClient,
+  key: string
+): Promise<string[]> {
+  const normalized = normalizeMealTitle(key);
+  const hidden = await loadFrequentHidden(db);
+  const next = hidden.filter((entry) => entry !== normalized);
+  if (next.length !== hidden.length) {
+    await setAppMeta(db, FREQUENT_HIDDEN_META_KEY, JSON.stringify(next));
+  }
+  return next;
+}
+
 /** One meal row considered for frequent detection. */
 export interface FrequentMealRow {
   id: string;

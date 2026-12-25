@@ -8,11 +8,14 @@ export const WEIGHT_MOVING_AVERAGE_MIN_POINTS = 3;
 
 const MS_PER_DAY = 86_400_000;
 
+/** Bars turn pink only above 110% of target, matching the streak/calendar 70%–110% compliance band. */
+export const OVER_CALORIE_TARGET_RATIO = 1.1;
+
 /**
- * A day is over target only when its calories strictly exceed the
- * target (exactly hitting the target is not over). Invalid targets
- * or calorie values are never over. Note this is the chart colouring
- * rule; streak/calendar compliance keeps its separate 70%–110% band.
+ * A day is over target only when its calories strictly exceed 110%
+ * of the target (100%–110% stays green, exactly 110% is not over),
+ * unified with the streak/calendar 70%–110% compliance band.
+ * Invalid targets or calorie values are never over.
  */
 export function isOverCalorieTarget(
   calories: number,
@@ -25,7 +28,7 @@ export function isOverCalorieTarget(
   ) {
     return false;
   }
-  return calories > targetCalories;
+  return calories > targetCalories * OVER_CALORIE_TARGET_RATIO;
 }
 
 export interface WeightPointInput {

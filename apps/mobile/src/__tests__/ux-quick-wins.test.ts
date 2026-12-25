@@ -218,10 +218,13 @@ describe('UX Quick Wins #6: one-tap favorite logging', () => {
 });
 
 describe('UX Quick Wins #4: calorie over-target judgement', () => {
-  it('is over only when calories strictly exceed the target', () => {
+  it('is over only above 110% of target, matching the streak/calendar band', () => {
     expect(isOverCalorieTarget(1999, 2000)).toBe(false);
     expect(isOverCalorieTarget(2000, 2000)).toBe(false);
-    expect(isOverCalorieTarget(2001, 2000)).toBe(true);
+    expect(isOverCalorieTarget(2001, 2000)).toBe(false);
+    expect(isOverCalorieTarget(2100, 2000)).toBe(false);
+    expect(isOverCalorieTarget(2200, 2000)).toBe(false);
+    expect(isOverCalorieTarget(2201, 2000)).toBe(true);
     expect(isOverCalorieTarget(2600, 2000)).toBe(true);
     expect(isOverCalorieTarget(0, 2000)).toBe(false);
   });

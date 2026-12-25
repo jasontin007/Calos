@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,6 +21,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import {
   Bell,
@@ -74,6 +81,11 @@ import {
   rescheduleAllEnabledReminders,
   scheduleMealReminder,
 } from '../../services/notifications';
+import {
+  describeBackupRelative,
+  describeQuotaReset,
+  isQuotaLow,
+} from '../../services/settings-status';
 import { DEFAULT_API_BASE_URL, useAppStore } from '../../store/useAppStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -166,6 +178,7 @@ export default function SettingsScreen() {
   const [quota, setQuota] = useState<QuotaResponse | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(false);
   const [quotaError, setQuotaError] = useState<string | null>(null);
+  const quotaInFlightRef = useRef(false);
 
   // Reminders & Backup state
   const [reminders, setReminders] = useState<ReminderSetting[]>([]);
@@ -253,40 +266,51 @@ export default function SettingsScreen() {
     });
   }, [profile]);
 
-  const handleFetchQuota = useCallback(async () => {
-    if (!deviceId) {
-      return;
-    }
-    setQuotaLoading(true);
-    setQuotaError(null);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const res = await fetch(`${apiBaseUrl}/api/v1/quota`, {
-        method: 'GET',
-        headers: {
-          'X-Device-Id': deviceId,
-        },
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+  const handleFetchQuota = useCallback(
+    async (baseUrlOverride?: string) => {
+      if (!deviceId || quotaInFlightRef.current) {
+        return;
       }
-      const json: unknown = await res.json();
-      setQuota(QuotaResponseSchema.parse(json));
-    } catch {
-      setQuotaError(t('settings.quotaError'));
-    } finally {
-      clearTimeout(timer);
-      setQuotaLoading(false);
-    }
-  }, [apiBaseUrl, deviceId, t]);
+      quotaInFlightRef.current = true;
+      setQuotaLoading(true);
+      setQuotaError(null);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const baseUrl = (baseUrlOverride ?? apiBaseUrl).replace(/\/+$/, '');
+        const res = await fetch(`${baseUrl}/api/v1/quota`, {
+          method: 'GET',
+          headers: {
+            'X-Device-Id': deviceId,
+          },
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const json: unknown = await res.json();
+        setQuota(QuotaResponseSchema.parse(json));
+      } catch {
+        // Status card shows '—' on failure instead of a stale figure.
+        setQuota(null);
+        setQuotaError(t('settings.quotaError'));
+      } finally {
+        clearTimeout(timer);
+        quotaInFlightRef.current = false;
+        setQuotaLoading(false);
+      }
+    },
+    [apiBaseUrl, deviceId, t]
+  );
 
-  useEffect(() => {
-    if (activeSheet === 'dev' && !quota && !quotaLoading) {
+  // UX Quick Wins #5: fetch today's quota as soon as Settings is opened
+  // (previously only when the dev sheet was opened). A failure only
+  // blanks the quota figure; other settings stay usable.
+  useFocusEffect(
+    useCallback(() => {
       void handleFetchQuota();
-    }
-  }, [activeSheet, quota, quotaLoading, handleFetchQuota]);
+    }, [handleFetchQuota])
+  );
 
   if (!profile) {
     return null;
@@ -595,14 +619,15 @@ export default function SettingsScreen() {
   const handleSaveApiUrl = async () => {
     await setApiBaseUrl(apiUrlDraft);
     showToast(t('settings.apiUrlSaved'));
-    void handleFetchQuota();
+    // Pass the new URL explicitly: the closure still holds the old one.
+    void handleFetchQuota(apiUrlDraft.trim() || DEFAULT_API_BASE_URL);
   };
 
   const handleResetApiUrl = async () => {
     setApiUrlDraft(DEFAULT_API_BASE_URL);
     await setApiBaseUrl(null);
     showToast(t('settings.apiUrlSaved'));
-    void handleFetchQuota();
+    void handleFetchQuota(DEFAULT_API_BASE_URL);
   };
 
   const activityOptions: Array<{ key: ActivityLevel; label: string }> = [
@@ -640,6 +665,36 @@ export default function SettingsScreen() {
   const dividerColor = isDark
     ? 'rgba(255, 255, 255, 0.08)'
     : 'rgba(15, 23, 42, 0.06)';
+
+  // Status card (UX Quick Wins #5): last backup + today's AI quota.
+  const backupRelative = describeBackupRelative(lastBackupAt);
+  const backupRelativeLabel =
+    backupRelative.kind === 'never'
+      ? t('settings.neverBackedUp')
+      : backupRelative.kind === 'today'
+        ? t('settings.backupToday', { time: backupRelative.time })
+        : backupRelative.kind === 'yesterday'
+          ? t('settings.backupYesterday', { time: backupRelative.time })
+          : backupRelative.kind === 'daysAgo'
+            ? t('settings.backupDaysAgo', {
+                days: backupRelative.days,
+                time: backupRelative.time,
+              })
+            : t('settings.backupOnDate', {
+                date: backupRelative.date,
+                time: backupRelative.time,
+              });
+  const quotaReset = quota ? describeQuotaReset(quota.resetAt) : null;
+  const quotaResetLabel = quotaReset
+    ? quotaReset.kind === 'today'
+      ? t('settings.quotaResetToday', { time: quotaReset.time })
+      : quotaReset.kind === 'tomorrow'
+        ? t('settings.quotaResetTomorrow', { time: quotaReset.time })
+        : t('settings.quotaResetOn', {
+            date: quotaReset.date,
+            time: quotaReset.time,
+          })
+    : null;
 
   const groups: Array<{ title: string; rows: SettingRowItem[] }> = [
     {
@@ -1739,7 +1794,7 @@ export default function SettingsScreen() {
                         { color: colors.textSecondary },
                       ]}
                     >
-                      {t('settings.quotaResetAt', { resetAt: quota.resetAt })}
+                      {quotaResetLabel ?? quota.resetAt}
                     </Text>
                   </>
                 ) : (
@@ -1885,8 +1940,141 @@ export default function SettingsScreen() {
             </View>
           </BentoEntrance>
 
-          {/* Compact Profile Header matching Direction A Demo */}
+          {/* Status card: last backup + today's AI quota (UX Quick Wins #5) */}
           <BentoEntrance index={1}>
+            <GlassCard variant="solid" radius={18} contentStyle={styles.statusCard}>
+              <View style={styles.statusRow}>
+                <View style={styles.statusCol}>
+                  <Text
+                    style={[
+                      styles.smallLabel,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('settings.statusLastBackup')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.statusValue,
+                      tabularNums(),
+                      {
+                        color:
+                          backupRelative.kind === 'never'
+                            ? colors.statusWarning
+                            : colors.textPrimary,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {backupRelativeLabel}
+                  </Text>
+                  {backupRelative.kind === 'never' && (
+                    <Text
+                      style={[
+                        styles.statusHint,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t('settings.neverBackedUpHint')}
+                    </Text>
+                  )}
+                </View>
+
+                <View
+                  style={[
+                    styles.statusDivider,
+                    { backgroundColor: dividerColor },
+                  ]}
+                />
+
+                <View style={styles.statusCol}>
+                  <Text
+                    style={[
+                      styles.smallLabel,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('settings.statusQuotaToday')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.statusValue,
+                      tabularNums(),
+                      {
+                        color:
+                          quota && isQuotaLow(quota.remaining)
+                            ? colors.statusWarning
+                            : colors.textPrimary,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {quota
+                      ? t('settings.quotaRemainingShort', {
+                          remaining: quota.remaining,
+                          dailyLimit: quota.dailyLimit,
+                        })
+                      : '—'}
+                  </Text>
+                  {quotaResetLabel && (
+                    <Text
+                      style={[
+                        styles.statusHint,
+                        tabularNums(),
+                        { color: colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {quotaResetLabel}
+                    </Text>
+                  )}
+                </View>
+              </View>
+
+              <Pressable
+                disabled={backupBusy !== null}
+                accessibilityRole="button"
+                accessibilityLabel={t('settings.backupNowBtn')}
+                style={({ pressed }) => [
+                  styles.primaryBtnWrap,
+                  {
+                    opacity: backupBusy !== null ? 0.6 : pressed ? 0.9 : 1,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+                onPress={() => {
+                  hapticMedium();
+                  void handleExportJson();
+                }}
+              >
+                <LinearGradient
+                  colors={[colors.brandPrimary, colors.brandSecondary]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.primaryBtn}
+                >
+                  {backupBusy === 'json' ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={colors.textInverse}
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.primaryBtnText,
+                        { color: colors.textInverse },
+                      ]}
+                    >
+                      {t('settings.backupNowBtn')}
+                    </Text>
+                  )}
+                </LinearGradient>
+              </Pressable>
+            </GlassCard>
+          </BentoEntrance>
+
+          {/* Compact Profile Header matching Direction A Demo */}
+          <BentoEntrance index={2}>
             <Pressable
               accessibilityRole="button"
               onPress={() => {
@@ -1945,9 +2133,9 @@ export default function SettingsScreen() {
             </Pressable>
           </BentoEntrance>
 
-          {/* Pure iOS Grouped Liquid Glass Rows */}
+          {/* iOS grouped rows on solid cards (UX Quick Wins #1) */}
           {groups.map((group, groupIdx) => (
-            <BentoEntrance key={group.title} index={2 + groupIdx}>
+            <BentoEntrance key={group.title} index={3 + groupIdx}>
               <View style={styles.groupBlock}>
                 <Text
                   style={[
@@ -1957,7 +2145,7 @@ export default function SettingsScreen() {
                 >
                   {group.title}
                 </Text>
-                <GlassCard radius={20} contentStyle={styles.groupCard}>
+                <GlassCard variant="solid" radius={18} contentStyle={styles.groupCard}>
                   {group.rows.map((row, rowIdx) => (
                     <Pressable
                       key={row.key}
@@ -2106,6 +2294,33 @@ const styles = StyleSheet.create({
   headerBlock: {
     gap: 2,
     paddingHorizontal: 2,
+  },
+  statusCard: {
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 14,
+  },
+  statusCol: {
+    flex: 1,
+    gap: 3,
+    minWidth: 0,
+  },
+  statusDivider: {
+    width: StyleSheet.hairlineWidth,
+  },
+  statusValue: {
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  statusHint: {
+    fontSize: 12,
+    lineHeight: 16,
   },
   profileBanner: {
     flexDirection: 'row',

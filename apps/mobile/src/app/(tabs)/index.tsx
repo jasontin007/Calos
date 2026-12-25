@@ -35,12 +35,14 @@ import {
 import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
 import { CalorieRing } from '../../components/CalorieRing';
+import { FrequentMealsRow } from '../../components/FrequentMealsRow';
 import { GlassCard } from '../../components/GlassCard';
 import { MacroProgressBar } from '../../components/MacroProgressBar';
 import { MealCard } from '../../components/MealCard';
 import { WeekStrip } from '../../components/WeekStrip';
 import {
   getDailySummaries,
+  getMealById,
   getMealsByDate,
   getSoftDeletedMeals,
   purgeSoftDeletedMeals,
@@ -55,7 +57,13 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../services/haptics';
-import { copyMealToNow } from '../../services/favorite-log';
+import { copyMealToNow, logFrequentMeal } from '../../services/favorite-log';
+import {
+  getFrequentMeals,
+  hideFrequentMeal,
+  mergeFrequentMealsPreservingOrder,
+  type FrequentMeal,
+} from '../../services/frequent-meals';
 import {
   deleteThumbnail,
   resolveThumbnailUri,
@@ -158,6 +166,22 @@ export default function TodayScreen() {
   // Only one meal card swipe-open at a time (UX Quick Wins #3).
   const [openMealId, setOpenMealId] = useState<string | null>(null);
   const copyingIdsRef = useRef<Set<string>>(new Set());
+  // Frequent row: cards keep their on-screen order after a one-tap
+  // log (count +1 in place); a full re-rank happens on next focus.
+  const [frequentCards, setFrequentCards] = useState<FrequentMeal[]>([]);
+  const [frequentLoaded, setFrequentLoaded] = useState(false);
+  const frequentLoadedRef = useRef(false);
+  const [loggingFrequentKeys, setLoggingFrequentKeys] =
+    useState<ReadonlySet<string>>(() => new Set());
+  const loggingFrequentKeysRef = useRef<Set<string>>(new Set());
+  // dataVersion bumps caused by a frequent log/undo already updated
+  // the cards locally; skip the reload they would trigger so the
+  // row does not re-sort under the user's finger.
+  const suppressFrequentReloadRef = useRef(0);
+  // Invalidates in-flight frequent loads when a local card update
+  // (log / undo / hide) lands first, so a stale query result cannot
+  // resurrect a hidden card or re-sort the row after a log.
+  const frequentLoadSeqRef = useRef(0);
 
   const pendingDeletesRef = useRef<
     Map<string, { meal: Meal; timer: ReturnType<typeof setTimeout> }>
@@ -246,6 +270,54 @@ export default function TodayScreen() {
       void sweepSoftDeleted();
     }, [sweepSoftDeleted])
   );
+
+  // Frequent row loading. 'ranked' is the full count/recency sort,
+  // applied when Today gains focus; 'preserve' refreshes counts and
+  // latest-meal data after edits elsewhere on this screen without
+  // moving cards the user is looking at.
+  const loadFrequent = useCallback(
+    async (mode: 'ranked' | 'preserve') => {
+      if (!db) {
+        return;
+      }
+      const seq = frequentLoadSeqRef.current + 1;
+      frequentLoadSeqRef.current = seq;
+      try {
+        const fresh = await getFrequentMeals(db);
+        if (seq !== frequentLoadSeqRef.current) {
+          return;
+        }
+        setFrequentCards((prev) =>
+          mode === 'ranked' || !frequentLoadedRef.current
+            ? fresh
+            : mergeFrequentMealsPreservingOrder(prev, fresh)
+        );
+      } catch {
+        // Keep whatever is on screen; first load falls to empty hint.
+      } finally {
+        frequentLoadedRef.current = true;
+        setFrequentLoaded(true);
+      }
+    },
+    [db]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadFrequent('ranked');
+    }, [loadFrequent])
+  );
+
+  useEffect(() => {
+    if (suppressFrequentReloadRef.current > 0) {
+      suppressFrequentReloadRef.current -= 1;
+      return;
+    }
+    if (!frequentLoadedRef.current) {
+      return;
+    }
+    void loadFrequent('preserve');
+  }, [dataVersion, loadFrequent]);
 
   const yesterdayKey = shiftDateKey(todayKey, -1);
 
@@ -466,6 +538,8 @@ export default function TodayScreen() {
         bumpDataVersion();
         return;
       }
+      // The restored meal counts toward Frequent again right away.
+      void loadFrequent('preserve');
 
       if (pending.meal.dateKey === selectedDateKey) {
         setMeals((prev) => {
@@ -485,7 +559,7 @@ export default function TodayScreen() {
         durationMs: 1800,
       });
     },
-    [db, bumpDataVersion, selectedDateKey, showToast, t]
+    [db, bumpDataVersion, loadFrequent, selectedDateKey, showToast, t]
   );
 
   const handleDeleteMeal = useCallback(
@@ -536,6 +610,11 @@ export default function TodayScreen() {
 
       void softDeleteMeal(db, meal.id).then(
         (ok) => {
+          if (ok) {
+            // Soft-deleted meals stop counting toward Frequent now,
+            // not only when the undo window purges the row.
+            void loadFrequent('preserve');
+          }
           if (!ok && pendingDeletesRef.current.has(meal.id)) {
             // Already gone (e.g. deleted elsewhere): settle as purged.
             clearTimeout(timer);
@@ -572,7 +651,15 @@ export default function TodayScreen() {
         }
       );
     },
-    [db, bumpDataVersion, handleUndoDelete, selectedDateKey, showToast, t]
+    [
+      db,
+      bumpDataVersion,
+      handleUndoDelete,
+      loadFrequent,
+      selectedDateKey,
+      showToast,
+      t,
+    ]
   );
 
   // Swipe copy (UX Quick Wins #3): duplicate at the current time,
@@ -612,6 +699,239 @@ export default function TodayScreen() {
       }
     },
     [db, bumpDataVersion, showToast, t]
+  );
+
+  // Frequent undo: the just-logged clone goes through the same
+  // soft-delete mechanism as swipe delete (hidden now, thumbnail
+  // kept, hard purge after the 5s window) and the card reverts to
+  // its pre-log snapshot in place.
+  const handleUndoFrequentLog = useCallback(
+    (clone: Meal, previousCard: FrequentMeal) => {
+      if (!db || pendingDeletesRef.current.has(clone.id)) {
+        return;
+      }
+      frequentLoadSeqRef.current += 1;
+      setMeals((prev) => prev.filter((m) => m.id !== clone.id));
+      setPendingDeleteMap((prev) => ({ ...prev, [clone.id]: clone }));
+      setFrequentCards((prev) =>
+        prev.map((card) => (card.key === previousCard.key ? previousCard : card))
+      );
+      hapticWarning();
+
+      const timer = setTimeout(() => {
+        const entry = pendingDeletesRef.current.get(clone.id);
+        if (!entry) {
+          return;
+        }
+        pendingDeletesRef.current.delete(clone.id);
+        committingDeletesRef.current.add(clone.id);
+        void (async () => {
+          try {
+            const purged = await purgeSoftDeletedMeals(
+              db,
+              softDeleteCutoffIso(new Date())
+            );
+            for (const ref of purged) {
+              await deleteThumbnail(ref.photoLocalUri);
+            }
+          } finally {
+            committingDeletesRef.current.delete(clone.id);
+            bumpDataVersion();
+          }
+        })();
+      }, UNDO_DELETE_DELAY_MS);
+
+      pendingDeletesRef.current.set(clone.id, { meal: clone, timer });
+
+      // Totals/list refresh from the DB (the pending-delete filter
+      // hides the clone meanwhile); the frequent row was already
+      // reverted locally and must not re-sort.
+      suppressFrequentReloadRef.current += 1;
+      bumpDataVersion();
+
+      void softDeleteMeal(db, clone.id).then(
+        (ok) => {
+          if (!ok && pendingDeletesRef.current.has(clone.id)) {
+            clearTimeout(timer);
+            pendingDeletesRef.current.delete(clone.id);
+            bumpDataVersion();
+          }
+        },
+        () => {
+          // Soft delete failed: the log stands, roll the undo back.
+          if (!pendingDeletesRef.current.has(clone.id)) {
+            return;
+          }
+          clearTimeout(timer);
+          pendingDeletesRef.current.delete(clone.id);
+          setPendingDeleteMap((prev) => {
+            const next = { ...prev };
+            delete next[clone.id];
+            return next;
+          });
+          setMeals((prev) =>
+            prev.some((m) => m.id === clone.id)
+              ? prev
+              : [...prev, clone].sort((a, b) =>
+                  a.eatenAt.localeCompare(b.eatenAt)
+                )
+          );
+          setFrequentCards((prev) =>
+            prev.map((card) =>
+              card.key === previousCard.key
+                ? {
+                    ...previousCard,
+                    count: previousCard.count + 1,
+                    lastEatenAt: clone.eatenAt,
+                    lastDateKey: clone.dateKey,
+                    latestMealId: clone.id,
+                  }
+                : card
+            )
+          );
+          showToast({
+            message: t('today.deleteFailed'),
+            tone: 'warning',
+            durationMs: 2600,
+          });
+        }
+      );
+    },
+    [db, bumpDataVersion, showToast, t]
+  );
+
+  // Frequent one-tap log: clone the group's most recent meal into
+  // today at the current time. No page jump, no AI quota; the card
+  // updates in place (count +1, last: today) without re-sorting.
+  const handleLogFrequent = useCallback(
+    async (card: FrequentMeal) => {
+      if (!db || loggingFrequentKeysRef.current.has(card.key)) {
+        return;
+      }
+      frequentLoadSeqRef.current += 1;
+      loggingFrequentKeysRef.current.add(card.key);
+      setLoggingFrequentKeys(new Set(loggingFrequentKeysRef.current));
+      try {
+        const source = await getMealById(db, card.latestMealId);
+        if (!source) {
+          throw new Error('frequent source meal missing');
+        }
+        const clone = await logFrequentMeal(db, source, {
+          copyPhoto: async (sourceRelativePath, newMealId) => {
+            const resolved = resolveThumbnailUri(sourceRelativePath);
+            return resolved
+              ? saveMealThumbnail(resolved, newMealId)
+              : null;
+          },
+        });
+        setFrequentCards((prev) =>
+          prev.map((entry) =>
+            entry.key === card.key
+              ? {
+                  ...entry,
+                  count: entry.count + 1,
+                  lastEatenAt: clone.eatenAt,
+                  lastDateKey: clone.dateKey,
+                  latestMealId: clone.id,
+                  title: clone.title,
+                  totalCalories: clone.totalCalories,
+                  photoLocalUri: clone.photoLocalUri,
+                  mealType: clone.mealType,
+                  // isFavorite stays as shown: the clone itself is
+                  // not favorited, but the meal it came from may be.
+                }
+              : entry
+          )
+        );
+        suppressFrequentReloadRef.current += 1;
+        bumpDataVersion();
+        hapticSuccess();
+        showToast({
+          message: t('frequent.loggedToast', {
+            title: clone.title,
+            kcal: Math.round(clone.totalCalories),
+          }),
+          tone: 'success',
+          actionLabel: t('common.undo'),
+          durationMs: UNDO_DELETE_DELAY_MS,
+          onAction: () => handleUndoFrequentLog(clone, card),
+        });
+      } catch {
+        hapticWarning();
+        showToast({
+          message: t('frequent.logFailed'),
+          tone: 'warning',
+          durationMs: 2600,
+        });
+      } finally {
+        loggingFrequentKeysRef.current.delete(card.key);
+        setLoggingFrequentKeys(new Set(loggingFrequentKeysRef.current));
+      }
+    },
+    [db, bumpDataVersion, handleUndoFrequentLog, showToast, t]
+  );
+
+  const handleAddFrequentFavorite = useCallback(
+    async (card: FrequentMeal) => {
+      if (!db) {
+        return;
+      }
+      try {
+        const updated = await toggleFavorite(db, card.latestMealId, true);
+        if (!updated) {
+          throw new Error('frequent source meal missing');
+        }
+        setFrequentCards((prev) =>
+          prev.map((entry) =>
+            entry.key === card.key ? { ...entry, isFavorite: true } : entry
+          )
+        );
+        hapticSuccess();
+        showToast({
+          message: t('today.favoriteAdded'),
+          tone: 'success',
+          durationMs: 1800,
+        });
+        bumpDataVersion();
+      } catch {
+        hapticWarning();
+        showToast({
+          message: t('frequent.favoriteFailed'),
+          tone: 'warning',
+          durationMs: 2600,
+        });
+      }
+    },
+    [db, bumpDataVersion, showToast, t]
+  );
+
+  const handleHideFrequent = useCallback(
+    async (card: FrequentMeal) => {
+      if (!db) {
+        return;
+      }
+      frequentLoadSeqRef.current += 1;
+      try {
+        await hideFrequentMeal(db, card.key);
+        setFrequentCards((prev) =>
+          prev.filter((entry) => entry.key !== card.key)
+        );
+        hapticSuccess();
+        showToast({
+          message: t('frequent.hiddenToast'),
+          tone: 'success',
+          durationMs: 2200,
+        });
+      } catch {
+        hapticWarning();
+        showToast({
+          message: t('frequent.hideFailed'),
+          tone: 'warning',
+          durationMs: 2600,
+        });
+      }
+    },
+    [db, showToast, t]
   );
 
   const handleSwipeDateShift = useCallback(
@@ -938,6 +1258,24 @@ export default function TodayScreen() {
               </Animated.View>
             </GestureDetector>
           </BentoEntrance>
+
+          {selectedDateKey === todayKey && frequentLoaded && (
+            <BentoEntrance index={3}>
+              <FrequentMealsRow
+                cards={frequentCards}
+                loaded={frequentLoaded}
+                todayKey={todayKey}
+                yesterdayKey={yesterdayKey}
+                locale={profile.locale}
+                loggingKeys={loggingFrequentKeys}
+                onLog={(card) => void handleLogFrequent(card)}
+                onAddFavorite={(card) =>
+                  void handleAddFrequentFavorite(card)
+                }
+                onHide={(card) => void handleHideFrequent(card)}
+              />
+            </BentoEntrance>
+          )}
 
           {loading ? (
             <View style={styles.loadingBox}>

@@ -445,7 +445,8 @@ describe('Phase 1 React 19.3.0 render & hooks verification', () => {
     expect(markup).toContain('Oatmeal &amp; Eggs');
     expect(markup).toContain('480');
     expect(markup).toContain('common.kcal');
-    expect(markup).toContain('data-icon="Sunrise"');
+    // No-photo thumbnail is a title-based emoji now (Oatmeal & Eggs).
+    expect(markup).toContain('🍳');
     expect(markup).toContain('Protein');
     expect(markup).toContain('Meal saved');
     expect(markup).toContain('Undo');

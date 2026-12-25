@@ -26,6 +26,7 @@ import {
   mergeFrequentMealsPreservingOrder,
   normalizeMealTitle,
   parseFrequentHidden,
+  unhideFrequentMeal,
   type FrequentMealRow,
 } from '../services/frequent-meals';
 import { getLocalDateKey } from '../store/useAppStore';
@@ -354,6 +355,23 @@ describe('frequent meals: DB detection, hide, soft-delete', () => {
     // Eating it again does not bring it back.
     await seedMeal('珍珠奶茶', NOW);
     expect(await getFrequentMeals(handle.client, NOW)).toEqual([]);
+  });
+
+  it('unhide (toast Undo) restores the card and clears the hidden key', async () => {
+    await seedMeal('珍珠奶茶', daysAgo(3));
+    await seedMeal('珍珠奶茶', daysAgo(1));
+    await hideFrequentMeal(handle.client, '珍珠奶茶');
+    expect(await getFrequentMeals(handle.client, NOW)).toEqual([]);
+
+    await unhideFrequentMeal(handle.client, '珍珠奶茶');
+    expect(await loadFrequentHidden(handle.client)).toEqual([]);
+    const cards = await getFrequentMeals(handle.client, NOW);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].title).toBe('珍珠奶茶');
+
+    // Unhiding something not hidden is a harmless no-op.
+    await unhideFrequentMeal(handle.client, '叉燒飯');
+    expect(await loadFrequentHidden(handle.client)).toEqual([]);
   });
 
   it('tolerates a corrupt hidden list in app_meta', async () => {

@@ -139,7 +139,7 @@ export function CalendarHeatmap({
   const selectedSummary = summaryMap.get(selectedDateKey);
 
   return (
-    <GlassCard radius={RADII.xxl} contentStyle={styles.card}>
+    <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
       <View style={styles.headerRow}>
         <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
           {t('trends.calendarTitle')}
@@ -152,8 +152,8 @@ export function CalendarHeatmap({
             style={({ pressed }) => [
               styles.navBtn,
               {
-                backgroundColor: colors.glassInner,
-                borderColor: colors.glassBorder,
+                backgroundColor: colors.bgSubtle,
+                borderColor: colors.borderSubtle,
                 transform: [{ scale: pressed ? 0.92 : 1 }],
               },
             ]}
@@ -176,8 +176,8 @@ export function CalendarHeatmap({
             style={({ pressed }) => [
               styles.navBtn,
               {
-                backgroundColor: colors.glassInner,
-                borderColor: colors.glassBorder,
+                backgroundColor: colors.bgSubtle,
+                borderColor: colors.borderSubtle,
                 transform: [{ scale: pressed ? 0.92 : 1 }],
               },
             ]}
@@ -231,7 +231,7 @@ export function CalendarHeatmap({
                     styles.dayCell,
                     styles.dayButton,
                     isSelected && {
-                      backgroundColor: colors.glassSurfaceStrong,
+                      backgroundColor: colors.bgSubtle,
                       borderColor: colors.brandPrimary,
                       borderWidth: 1.5,
                     },
@@ -268,7 +268,7 @@ export function CalendarHeatmap({
       <View
         style={[
           styles.selectedBar,
-          { backgroundColor: colors.glassInner, borderColor: colors.glassBorder },
+          { backgroundColor: colors.bgSubtle, borderColor: colors.borderSubtle },
         ]}
       >
         <View style={styles.selectedInfo}>

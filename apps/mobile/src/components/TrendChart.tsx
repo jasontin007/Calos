@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { DailyCalorieSummary } from '@calos/shared';
 import { hapticSelection } from '../services/haptics';
+import { isOverCalorieTarget } from '../services/trend-charts';
 import { useTheme } from '../theme/ThemeProvider';
 import {
   BENTO_SPRING_CLAMPED,
@@ -222,12 +223,12 @@ export function TrendChart({
   );
   const selectedBar = bars[safeSelectedIdx];
   const selectedIsOver = Boolean(
-    selectedBar && selectedBar.calories > targetCalories * 1.1
+    selectedBar && isOverCalorieTarget(selectedBar.calories, targetCalories)
   );
   const animateKey = `${rangeDays}-${endDateKey}`;
 
   return (
-    <GlassCard radius={22} contentStyle={styles.card}>
+    <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
       <View style={styles.headerRow}>
         <Text style={[TYPOGRAPHY.sectionTitle, { color: colors.textPrimary }]}>
           {t('trends.chartDailyTitle')}
@@ -242,7 +243,7 @@ export function TrendChart({
                   ? colors.statusOverSoft
                   : selectedBar.calories > 0
                     ? colors.glassActivePill
-                    : colors.glassInner,
+                    : colors.bgSubtle,
               },
             ]}
           >
@@ -271,8 +272,8 @@ export function TrendChart({
           style={[
             styles.toggleGroup,
             {
-              backgroundColor: colors.glassInner,
-              borderColor: colors.glassBorder,
+              backgroundColor: colors.bgSubtle,
+              borderColor: colors.borderSubtle,
             },
           ]}
         >
@@ -328,39 +329,7 @@ export function TrendChart({
               <Stop offset="0%" stopColor={colors.brandSecondary} />
               <Stop offset="100%" stopColor={colors.brandPrimary} />
             </SvgLinearGradient>
-            <SvgLinearGradient
-              id="trendOverGrad"
-              x1="0%"
-              y1="0%"
-              x2="0%"
-              y2="100%"
-            >
-              <Stop offset="0%" stopColor="#FB7185" />
-              <Stop offset="100%" stopColor="#F43F5E" />
-            </SvgLinearGradient>
           </Defs>
-
-          {/* Dashed Goal Line */}
-          <Line
-            x1={paddingLeft}
-            y1={targetY}
-            x2={paddingLeft + plotWidth}
-            y2={targetY}
-            stroke={colors.textSecondary}
-            strokeWidth={1.3}
-            strokeDasharray="4,4"
-            opacity={0.35}
-          />
-          <SvgText
-            x={paddingLeft + plotWidth}
-            y={Math.max(13, targetY - 6)}
-            fontSize={10.5}
-            fontWeight="700"
-            fill={colors.textSecondary}
-            textAnchor="end"
-          >
-            {t('trends.targetLine')} {targetCalories.toLocaleString()}
-          </SvgText>
 
           {/* Animated Pill Bars */}
           {bars.map((bar, idx) => {
@@ -373,10 +342,9 @@ export function TrendChart({
             let fillColor = colors.macroTrack;
             let fillOpacity = isSelected ? 0.95 : 0.65;
             if (bar.calories > 0) {
-              fillColor =
-                bar.calories > targetCalories * 1.1
-                  ? 'url(#trendOverGrad)'
-                  : 'url(#trendBarGrad)';
+              fillColor = isOverCalorieTarget(bar.calories, targetCalories)
+                ? colors.statusOver
+                : 'url(#trendBarGrad)';
               fillOpacity = isSelected ? 1 : 0.56;
             }
 
@@ -415,6 +383,28 @@ export function TrendChart({
               </React.Fragment>
             );
           })}
+
+          {/* Dashed target line above the bars (UX Quick Wins #4) */}
+          <Line
+            x1={paddingLeft}
+            y1={targetY}
+            x2={paddingLeft + plotWidth}
+            y2={targetY}
+            stroke={colors.brandPrimary}
+            strokeWidth={1.5}
+            strokeDasharray="5,4"
+            opacity={0.9}
+          />
+          <SvgText
+            x={paddingLeft + plotWidth}
+            y={Math.max(13, targetY - 6)}
+            fontSize={10.5}
+            fontWeight="700"
+            fill={colors.brandPrimary}
+            textAnchor="end"
+          >
+            {t('trends.targetLine')} {targetCalories.toLocaleString()}
+          </SvgText>
         </Svg>
 
         {/* Transparent Touch Columns for Tap Inspection */}

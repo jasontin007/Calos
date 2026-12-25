@@ -13,7 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Heart, Moon, Plus, Search, Sparkles, Sun, Sunrise, X } from 'lucide-react-native';
+import { Heart, Plus, Search, X } from 'lucide-react-native';
 import type { Meal } from '@calos/shared';
 import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
@@ -23,6 +23,7 @@ import {
   toggleFavorite,
 } from '../../db/repositories/mealsRepo';
 import { logFavoriteMeal } from '../../services/favorite-log';
+import { mealEmoji } from '../../services/meal-emoji';
 import {
   hapticLight,
   hapticMedium,
@@ -48,9 +49,11 @@ import {
 function FavoriteThumbnail({
   relativePath,
   mealType,
+  title,
 }: {
   relativePath: string | null;
   mealType: string;
+  title: string;
 }) {
   const { colors, isDark } = useTheme();
   const mealAccent = getMealTypeAccent(mealType, isDark);
@@ -96,14 +99,8 @@ function FavoriteThumbnail({
           resizeMode="cover"
           onError={() => setValid(false)}
         />
-      ) : mealType === 'breakfast' ? (
-        <Sunrise size={22} color={mealAccent.accent} />
-      ) : mealType === 'lunch' ? (
-        <Sun size={22} color={mealAccent.accent} />
-      ) : mealType === 'dinner' ? (
-        <Moon size={21} color={mealAccent.accent} />
       ) : (
-        <Sparkles size={21} color={mealAccent.accent} />
+        <Text style={styles.thumbEmoji}>{mealEmoji(title)}</Text>
       )}
     </View>
   );
@@ -329,6 +326,7 @@ export default function FavoritesScreen() {
                       <FavoriteThumbnail
                         relativePath={meal.photoLocalUri}
                         mealType={meal.mealType}
+                        title={meal.title}
                       />
 
                       <View style={styles.infoCol}>
@@ -545,6 +543,9 @@ const styles = StyleSheet.create({
   thumbImg: {
     width: '100%',
     height: '100%',
+  },
+  thumbEmoji: {
+    fontSize: 24,
   },
   infoCol: {
     flex: 1,

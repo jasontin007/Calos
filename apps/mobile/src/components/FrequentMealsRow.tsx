@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { EyeOff, Heart } from 'lucide-react-native';
 import type { FrequentMeal } from '../services/frequent-meals';
 import { hapticMedium } from '../services/haptics';
+import { mealEmoji } from '../services/meal-emoji';
 import {
   checkThumbnailExists,
   resolveThumbnailUri,
@@ -39,13 +40,6 @@ export interface FrequentMealsRowProps {
   onAddFavorite: (card: FrequentMeal) => void;
   onHide: (card: FrequentMeal) => void;
 }
-
-const MEAL_TYPE_EMOJI: Record<string, string> = {
-  breakfast: '🍳',
-  lunch: '🍱',
-  dinner: '🍲',
-  snack: '🧋',
-};
 
 function formatLastDateLabel(
   card: FrequentMeal,
@@ -117,7 +111,7 @@ function FrequentThumbnail({ card }: { card: FrequentMeal }) {
         />
       ) : (
         <Text style={styles.thumbEmoji}>
-          {MEAL_TYPE_EMOJI[card.mealType] ?? '🍜'}
+          {mealEmoji(card.title)}
         </Text>
       )}
     </View>

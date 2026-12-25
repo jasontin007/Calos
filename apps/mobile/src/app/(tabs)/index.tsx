@@ -61,6 +61,7 @@ import { copyMealToNow, logFrequentMeal } from '../../services/favorite-log';
 import {
   getFrequentMeals,
   hideFrequentMeal,
+  unhideFrequentMeal,
   mergeFrequentMealsPreservingOrder,
   type FrequentMeal,
 } from '../../services/frequent-meals';
@@ -905,12 +906,44 @@ export default function TodayScreen() {
     [db, bumpDataVersion, showToast, t]
   );
 
+  // Undo a frequent hide within the toast window: drop the key
+  // from the hidden list and put the card back where it was.
+  const handleUndoHideFrequent = useCallback(
+    async (card: FrequentMeal, index: number) => {
+      if (!db) {
+        return;
+      }
+      frequentLoadSeqRef.current += 1;
+      try {
+        await unhideFrequentMeal(db, card.key);
+        setFrequentCards((prev) => {
+          if (prev.some((entry) => entry.key === card.key)) {
+            return prev;
+          }
+          const next = [...prev];
+          next.splice(Math.min(index, next.length), 0, card);
+          return next;
+        });
+        hapticSuccess();
+      } catch {
+        hapticWarning();
+        showToast({
+          message: t('frequent.unhideFailed'),
+          tone: 'warning',
+          durationMs: 2600,
+        });
+      }
+    },
+    [db, showToast, t]
+  );
+
   const handleHideFrequent = useCallback(
     async (card: FrequentMeal) => {
       if (!db) {
         return;
       }
       frequentLoadSeqRef.current += 1;
+      const index = frequentCards.findIndex((entry) => entry.key === card.key);
       try {
         await hideFrequentMeal(db, card.key);
         setFrequentCards((prev) =>
@@ -920,7 +953,10 @@ export default function TodayScreen() {
         showToast({
           message: t('frequent.hiddenToast'),
           tone: 'success',
-          durationMs: 2200,
+          actionLabel: t('common.undo'),
+          durationMs: UNDO_DELETE_DELAY_MS,
+          onAction: () =>
+            void handleUndoHideFrequent(card, index < 0 ? 0 : index),
         });
       } catch {
         hapticWarning();
@@ -931,7 +967,7 @@ export default function TodayScreen() {
         });
       }
     },
-    [db, showToast, t]
+    [db, frequentCards, handleUndoHideFrequent, showToast, t]
   );
 
   const handleSwipeDateShift = useCallback(

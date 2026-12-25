@@ -16,6 +16,11 @@ import { getAllMealsWithItems } from '../db/repositories/mealsRepo';
 import { getProfile, setAppMeta } from '../db/repositories/profileRepo';
 import { getAllReminders } from '../db/repositories/reminderRepo';
 import { getWeightLogs } from '../db/repositories/weightRepo';
+import {
+  FREQUENT_HIDDEN_META_KEY,
+  loadFrequentHidden,
+  sanitizeFrequentHidden,
+} from './frequent-meals';
 import { rescheduleAllEnabledReminders } from './notifications';
 
 export const MEALS_CSV_HEADER =
@@ -31,12 +36,17 @@ export interface RestoreBackupResult {
 export async function createBackupPayload(
   db: DbClient
 ): Promise<BackupPayload> {
-  const [profile, meals, weightLogs, reminderSettings] = await Promise.all([
-    getProfile(db),
-    getAllMealsWithItems(db),
-    getWeightLogs(db),
-    getAllReminders(db),
-  ]);
+  // app_meta as a whole is not backed up (device id, API URL and the
+  // like stay on this device); the Frequent hidden list is the one
+  // key that travels, as an optional payload field.
+  const [profile, meals, weightLogs, reminderSettings, frequentHidden] =
+    await Promise.all([
+      getProfile(db),
+      getAllMealsWithItems(db),
+      getWeightLogs(db),
+      getAllReminders(db),
+      loadFrequentHidden(db),
+    ]);
 
   return BackupPayloadSchema.parse({
     schemaVersion: 1,
@@ -45,6 +55,7 @@ export async function createBackupPayload(
     meals,
     weightLogs,
     reminderSettings,
+    frequentHidden,
   });
 }
 
@@ -193,6 +204,20 @@ export async function restoreBackupPayload(
           reminder.enabled ? 1 : 0,
           reminder.hour,
           reminder.minute,
+        ]
+      );
+    }
+
+    // Backups from before the Frequent row have no frequentHidden
+    // field: leave the device's current hidden list (and the rest of
+    // app_meta) untouched, as restore always has.
+    if (payload.frequentHidden !== undefined) {
+      await db.runAsync(
+        `INSERT INTO app_meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+        [
+          FREQUENT_HIDDEN_META_KEY,
+          JSON.stringify(sanitizeFrequentHidden(payload.frequentHidden)),
         ]
       );
     }

@@ -201,6 +201,7 @@
     "photoFoodBadge": "食物拍照辨識",
     "textAiBadge": "純文字 AI 估算",
     "cloneBadge": "常用餐點複製",
+    "frequentCloneBadge": "常食一鍵再記",
     "manualBadge": "手動記錄",
     "emptyItemsError": "請至少保留一個食物品項。",
     "emptyItemNameError": "請填寫所有品項的名稱（不可為空白）",
@@ -343,6 +344,25 @@
     "emptySubtitle": "在今日儀表板或餐點詳情點擊愛心，即可將常吃餐點加入這裡。",
     "noSearchResults": "找不到符合「{{query}}」的常用餐點",
     "itemsCount": "{{count}} 項食物"
+  },
+  "frequent": {
+    "title": "常食",
+    "longPressHint": "長按可管理",
+    "logNow": "＋ 入帳",
+    "timesCount": "食過 {{count}} 次",
+    "lastToday": "上次 今天",
+    "lastYesterday": "上次 昨天",
+    "lastDate": "上次 {{date}}",
+    "emptyHint": "同一餐食過兩次後，會自動出現在這裡，一按即可入帳，不用再拍照。",
+    "loggedToast": "已入帳：{{title}} {{kcal}} kcal",
+    "logFailed": "入帳失敗，請再試一次",
+    "addFavorite": "加入收藏",
+    "addFavoriteHint": "之後可在常用餐點頁一按入帳",
+    "favoriteFailed": "加入收藏失敗，請再試一次",
+    "hideCard": "隱藏這張卡",
+    "hideCardHint": "不會再出現在常食列，即使再食多次",
+    "hiddenToast": "已隱藏，不會再建議",
+    "hideFailed": "隱藏失敗，請再試一次"
   },
   "settings": {
     "eyebrow": "個人化",

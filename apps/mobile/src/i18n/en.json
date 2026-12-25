@@ -201,6 +201,7 @@
     "photoFoodBadge": "Photo Analysis",
     "textAiBadge": "Text AI Estimate",
     "cloneBadge": "Cloned Favorite",
+    "frequentCloneBadge": "Frequent Re-log",
     "manualBadge": "Manual Entry",
     "emptyItemsError": "Please keep at least one food item.",
     "emptyItemNameError": "Please enter a name for every item (cannot be blank)",
@@ -343,6 +344,25 @@
     "emptySubtitle": "Tap the heart icon on any meal in Today or Meal Details to save it here.",
     "noSearchResults": "No favorites matching \"{{query}}\"",
     "itemsCount": "{{count}} items"
+  },
+  "frequent": {
+    "title": "Frequent",
+    "longPressHint": "Long-press to manage",
+    "logNow": "+ Log",
+    "timesCount": "Eaten {{count}} times",
+    "lastToday": "Last: today",
+    "lastYesterday": "Last: yesterday",
+    "lastDate": "Last: {{date}}",
+    "emptyHint": "Meals you've logged twice will appear here automatically — one tap to log again, no photo needed.",
+    "loggedToast": "Logged: {{title}} · {{kcal}} kcal",
+    "logFailed": "Couldn't log this meal. Try again.",
+    "addFavorite": "Add to favorites",
+    "addFavoriteHint": "Log it in one tap from Favorites later",
+    "favoriteFailed": "Couldn't add to favorites. Try again.",
+    "hideCard": "Hide this card",
+    "hideCardHint": "Won't appear in Frequent again, even if you eat it more",
+    "hiddenToast": "Hidden — won't be suggested again",
+    "hideFailed": "Couldn't hide this card. Try again."
   },
   "settings": {
     "eyebrow": "PERSONAL",

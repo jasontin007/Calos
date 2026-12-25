@@ -13,9 +13,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTranslation } from 'react-i18next';
-import { Copy, Heart, Moon, Sparkles, Sun, Sunrise, Trash2 } from 'lucide-react-native';
+import { Copy, Heart, Trash2 } from 'lucide-react-native';
 import type { Meal } from '@calos/shared';
 import { hapticLight, hapticMedium } from '../services/haptics';
+import { mealEmoji } from '../services/meal-emoji';
 import {
   SWIPE_ACTION_WIDTH,
   SWIPE_ACTIVE_OFFSET_X,
@@ -352,15 +353,9 @@ export function MealCard({
                   />
                 ) : (
                   <View style={styles.placeholderBox}>
-                    {meal.mealType === 'breakfast' ? (
-                      <Sunrise size={22} color={mealAccent.accent} />
-                    ) : meal.mealType === 'lunch' ? (
-                      <Sun size={22} color={mealAccent.accent} />
-                    ) : meal.mealType === 'dinner' ? (
-                      <Moon size={21} color={mealAccent.accent} />
-                    ) : (
-                      <Sparkles size={21} color={mealAccent.accent} />
-                    )}
+                    <Text style={styles.placeholderEmoji}>
+                      {mealEmoji(meal.title)}
+                    </Text>
                   </View>
                 )}
               </View>
@@ -513,6 +508,9 @@ const styles = StyleSheet.create({
   placeholderBox: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  placeholderEmoji: {
+    fontSize: 24,
   },
   contentCol: {
     flex: 1,

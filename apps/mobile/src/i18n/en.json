@@ -362,7 +362,8 @@
     "hideCard": "Hide this card",
     "hideCardHint": "Won't appear in Frequent again, even if you eat it more",
     "hiddenToast": "Hidden — won't be suggested again",
-    "hideFailed": "Couldn't hide this card. Try again."
+    "hideFailed": "Couldn't hide this card. Try again.",
+    "unhideFailed": "Couldn't restore this card. Try again."
   },
   "settings": {
     "eyebrow": "PERSONAL",

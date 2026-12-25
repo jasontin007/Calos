@@ -40,7 +40,8 @@
     "labelDataCoverage": "（{{known}}/{{total}} 餐有標籤數據）",
     "calories": "熱量",
     "crashTitle": "出了點問題",
-    "crashBody": "你的紀錄仍保存在此裝置。請重試，若持續發生請重新開啟 App。"
+    "crashBody": "你的紀錄仍保存在此裝置。請重試，若持續發生請重新開啟 App。",
+    "copy": "複製"
   },
   "tabs": {
     "today": "今日",
@@ -117,9 +118,14 @@
     "mealDeleted": "已刪除「{{title}}」",
     "mealRestored": "已復原餐點",
     "goalAchieved": "太棒了！今日已達標",
-    "swipeHint": "左滑卡片可刪除",
+    "swipeHint": "左滑餐卡可複製／刪除",
     "streakBadge": "連續 {{count}} 日",
-    "backToToday": "回到今天"
+    "backToToday": "回到今天",
+    "copyMeal": "複製「{{title}}」",
+    "deleteMealAction": "刪除「{{title}}」",
+    "mealCopied": "已複製「{{title}}」",
+    "copyFailed": "複製失敗，請再試",
+    "deleteFailed": "刪除失敗，請再試"
   },
   "capture": {
     "title": "記錄飲食",
@@ -252,6 +258,17 @@
         "two_thirds_eaten": "2/3",
         "whole": "全部"
       }
+    },
+    "restorePrevious": "還原上一版（{{kcal}} kcal）",
+    "restoredToast": "已還原上一版",
+    "categories": {
+      "drink": "飲品",
+      "rice_noodle": "飯麵",
+      "two_dish": "兩餸飯",
+      "soup_noodle": "湯麵",
+      "dim_sum": "點心",
+      "packaged": "包裝食品",
+      "other": "其他"
     }
   },
   "mealDetail": {
@@ -299,9 +316,12 @@
     "chartTitle": "熱量攝取趨勢",
     "range7d": "7 天",
     "range30d": "30 天",
-    "targetLine": "目標線",
+    "targetLine": "目標",
     "avgShort": "平均",
     "targetWeightLine": "目標體重",
+    "weightDailyLegend": "每日磅數",
+    "weightMovingAverageLegend": "7 日平均",
+    "weightMovingAverageHint": "記錄滿 3 日體重後，會顯示 7 日平均線。",
     "viewInToday": "在今日查看",
     "weightTitle": "體重追蹤",
     "logWeight": "記錄今日體重",
@@ -315,7 +335,10 @@
     "eyebrow": "快速再記",
     "title": "常用餐點庫",
     "searchPlaceholder": "搜尋常用餐點或食材…",
-    "logAgain": "一鍵再記",
+    "logNow": "入帳",
+    "loggedToast": "已入帳",
+    "viewToday": "查看今日",
+    "logFailedToast": "入帳失敗，請再試一次",
     "emptyTitle": "尚未收藏任何常用餐點",
     "emptySubtitle": "在今日儀表板或餐點詳情點擊愛心，即可將常吃餐點加入這裡。",
     "noSearchResults": "找不到符合「{{query}}」的常用餐點",
@@ -381,6 +404,18 @@
     "aiQuotaSection": "AI 辨識額度與開發設定",
     "quotaRemaining": "今日剩餘 {{remaining}} / {{dailyLimit}} 次",
     "quotaResetAt": "重置時間：{{resetAt}}",
+    "quotaResetToday": "今日 {{time}} 重置",
+    "quotaResetTomorrow": "明日 {{time}} 重置",
+    "quotaResetOn": "{{date}} {{time}} 重置",
+    "statusLastBackup": "上次備份",
+    "backupToday": "今日 {{time}}",
+    "backupYesterday": "昨日 {{time}}",
+    "backupDaysAgo": "{{days}} 日前 {{time}}",
+    "backupOnDate": "{{date}} {{time}}",
+    "neverBackedUpHint": "建議立即備份，避免資料遺失",
+    "backupNowBtn": "立即備份",
+    "statusQuotaToday": "今日 AI 配額",
+    "quotaRemainingShort": "剩 {{remaining}} / {{dailyLimit}}",
     "quotaUnknown": "尚未查詢今日額度",
     "checkQuotaBtn": "查詢今日額度",
     "quotaError": "無法連線至 AI 後端（請確認網路或下方伺服器網址）。",

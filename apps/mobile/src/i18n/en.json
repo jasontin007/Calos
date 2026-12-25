@@ -40,7 +40,8 @@
     "labelDataCoverage": "({{known}}/{{total}} meals with label data)",
     "calories": "Calories",
     "crashTitle": "Something went wrong",
-    "crashBody": "Your records are still saved on this device. Please retry, or reopen the app if it keeps happening."
+    "crashBody": "Your records are still saved on this device. Please retry, or reopen the app if it keeps happening.",
+    "copy": "Copy"
   },
   "tabs": {
     "today": "Today",
@@ -117,9 +118,14 @@
     "mealDeleted": "Deleted {{title}}",
     "mealRestored": "Meal restored",
     "goalAchieved": "On target today!",
-    "swipeHint": "Swipe left to delete",
+    "swipeHint": "Swipe a meal card left to copy or delete",
     "streakBadge": "{{count}}d streak",
-    "backToToday": "Today"
+    "backToToday": "Today",
+    "copyMeal": "Copy {{title}}",
+    "deleteMealAction": "Delete {{title}}",
+    "mealCopied": "Copied {{title}}",
+    "copyFailed": "Copy failed, please try again",
+    "deleteFailed": "Delete failed, please try again"
   },
   "capture": {
     "title": "Log Food",
@@ -252,6 +258,17 @@
         "two_thirds_eaten": "2/3",
         "whole": "All"
       }
+    },
+    "restorePrevious": "Restore previous version ({{kcal}} kcal)",
+    "restoredToast": "Previous version restored",
+    "categories": {
+      "drink": "Drink",
+      "rice_noodle": "Rice & noodles",
+      "two_dish": "Two-dish rice",
+      "soup_noodle": "Soup noodles",
+      "dim_sum": "Dim sum",
+      "packaged": "Packaged",
+      "other": "Other"
     }
   },
   "mealDetail": {
@@ -302,6 +319,9 @@
     "targetLine": "Target",
     "avgShort": "avg",
     "targetWeightLine": "Target",
+    "weightDailyLegend": "Daily",
+    "weightMovingAverageLegend": "7-day average",
+    "weightMovingAverageHint": "Log weight on at least 3 days to see the 7-day average line.",
     "viewInToday": "View in Today",
     "weightTitle": "Weight Log",
     "logWeight": "Log Today's Weight",
@@ -315,7 +335,10 @@
     "eyebrow": "QUICK LOG",
     "title": "Favorite Meals",
     "searchPlaceholder": "Search favorite meals or items…",
-    "logAgain": "Log Again",
+    "logNow": "Log",
+    "loggedToast": "Logged",
+    "viewToday": "View Today",
+    "logFailedToast": "Couldn't log this meal. Try again.",
     "emptyTitle": "No favorite meals yet",
     "emptySubtitle": "Tap the heart icon on any meal in Today or Meal Details to save it here.",
     "noSearchResults": "No favorites matching \"{{query}}\"",
@@ -381,6 +404,18 @@
     "aiQuotaSection": "AI Quota & Developer Settings",
     "quotaRemaining": "{{remaining}} / {{dailyLimit}} requests remaining today",
     "quotaResetAt": "Resets at: {{resetAt}}",
+    "quotaResetToday": "Resets today at {{time}}",
+    "quotaResetTomorrow": "Resets tomorrow at {{time}}",
+    "quotaResetOn": "Resets {{date}} at {{time}}",
+    "statusLastBackup": "Last Backup",
+    "backupToday": "Today {{time}}",
+    "backupYesterday": "Yesterday {{time}}",
+    "backupDaysAgo": "{{days}} days ago · {{time}}",
+    "backupOnDate": "{{date}} {{time}}",
+    "neverBackedUpHint": "Back up now to avoid losing your data",
+    "backupNowBtn": "Back Up Now",
+    "statusQuotaToday": "Today's AI Quota",
+    "quotaRemainingShort": "{{remaining}} / {{dailyLimit}} left",
     "quotaUnknown": "Quota not checked yet",
     "checkQuotaBtn": "Check Quota",
     "quotaError": "Could not reach the AI backend. Check network or API URL below.",

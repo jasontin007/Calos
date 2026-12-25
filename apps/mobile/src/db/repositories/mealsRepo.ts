@@ -35,6 +35,7 @@ interface MealRow {
   is_favorite: number;
   created_at: string;
   updated_at: string;
+  deleted_at?: string | null;
 }
 
 interface MealItemRow {
@@ -286,7 +287,7 @@ export async function updateMeal(
 
   return db.withTransactionAsync(async () => {
     const existingRow = await db.getFirstAsync<MealRow>(
-      'SELECT * FROM meals WHERE id = ?;',
+      'SELECT * FROM meals WHERE id = ? AND deleted_at IS NULL;',
       [input.id]
     );
     if (!existingRow) {
@@ -388,13 +389,95 @@ export async function deleteMeal(db: DbClient, id: string): Promise<boolean> {
   return result.changes > 0;
 }
 
+/**
+ * Soft delete (UX Quick Wins #3): stamp deleted_at so every read
+ * hides the meal while the undo window runs. The row and its
+ * thumbnail file stay intact until purge, so undo restores both.
+ */
+export async function softDeleteMeal(
+  db: DbClient,
+  id: string,
+  deletedAtIso: string = new Date().toISOString()
+): Promise<boolean> {
+  const result = await db.runAsync(
+    'UPDATE meals SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;',
+    [deletedAtIso, deletedAtIso, id]
+  );
+  return result.changes > 0;
+}
+
+/** Undo a soft delete. Returns false if the meal was already purged. */
+export async function restoreMeal(db: DbClient, id: string): Promise<boolean> {
+  const result = await db.runAsync(
+    'UPDATE meals SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL;',
+    [new Date().toISOString(), id]
+  );
+  return result.changes > 0;
+}
+
+export interface SoftDeletedMealRef {
+  id: string;
+  photoLocalUri: string | null;
+  deletedAt: string;
+}
+
+/** All meals currently inside (or past) their soft-delete undo window. */
+export async function getSoftDeletedMeals(
+  db: DbClient
+): Promise<SoftDeletedMealRef[]> {
+  const rows = await db.getAllAsync<{
+    id: string;
+    photo_local_uri: string | null;
+    deleted_at: string;
+  }>(
+    'SELECT id, photo_local_uri, deleted_at FROM meals WHERE deleted_at IS NOT NULL ORDER BY deleted_at ASC;'
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    photoLocalUri: row.photo_local_uri,
+    deletedAt: row.deleted_at,
+  }));
+}
+
+/**
+ * Hard-delete soft-deleted meals whose undo window expired at or
+ * before `cutoffIso`. Returns the purged refs so the caller can
+ * remove their thumbnail files. Used by the undo timer and by the
+ * startup sweep after an app restart inside the window.
+ */
+export async function purgeSoftDeletedMeals(
+  db: DbClient,
+  cutoffIso: string
+): Promise<SoftDeletedMealRef[]> {
+  const cutoffMs = Date.parse(cutoffIso);
+  const expired = (await getSoftDeletedMeals(db)).filter((ref) => {
+    const deletedMs = Date.parse(ref.deletedAt);
+    // Corrupt stamps count as expired so a deleted meal cannot stay
+    // hidden in the DB forever.
+    return Number.isNaN(deletedMs) || deletedMs <= cutoffMs;
+  });
+  const purged: SoftDeletedMealRef[] = [];
+  for (const ref of expired) {
+    // Match the exact deleted_at stamp so a meal restored (or
+    // re-deleted) between the SELECT and here is never hard-deleted.
+    const result = await db.runAsync(
+      'DELETE FROM meals WHERE id = ? AND deleted_at = ?;',
+      [ref.id, ref.deletedAt]
+    );
+    if (result.changes > 0) {
+      purged.push(ref);
+    }
+  }
+  return purged;
+}
+
 export async function toggleFavorite(
   db: DbClient,
   id: string,
   nextValue?: boolean
 ): Promise<Meal | null> {
   const existing = await db.getFirstAsync<{ is_favorite: number }>(
-    'SELECT is_favorite FROM meals WHERE id = ?;',
+    'SELECT is_favorite FROM meals WHERE id = ? AND deleted_at IS NULL;',
     [id]
   );
   if (!existing) {
@@ -406,7 +489,7 @@ export async function toggleFavorite(
   const now = new Date().toISOString();
 
   await db.runAsync(
-    'UPDATE meals SET is_favorite = ?, updated_at = ? WHERE id = ?;',
+    'UPDATE meals SET is_favorite = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;',
     [targetValue ? 1 : 0, now, id]
   );
 
@@ -418,7 +501,7 @@ export async function getMealById(
   id: string
 ): Promise<Meal | null> {
   const row = await db.getFirstAsync<MealRow>(
-    'SELECT * FROM meals WHERE id = ?;',
+    'SELECT * FROM meals WHERE id = ? AND deleted_at IS NULL;',
     [id]
   );
   if (!row) {
@@ -433,7 +516,7 @@ export async function getMealsByDate(
   dateKey: string
 ): Promise<Meal[]> {
   const rows = await db.getAllAsync<MealRow>(
-    'SELECT * FROM meals WHERE date_key = ? ORDER BY eaten_at ASC, created_at ASC;',
+    'SELECT * FROM meals WHERE date_key = ? AND deleted_at IS NULL ORDER BY eaten_at ASC, created_at ASC;',
     [dateKey]
   );
   return attachItemsToMeals(db, rows);
@@ -444,7 +527,7 @@ export async function getFavoriteMeals(
   searchQuery?: string
 ): Promise<Meal[]> {
   const rows = await db.getAllAsync<MealRow>(
-    'SELECT * FROM meals WHERE is_favorite = 1 ORDER BY updated_at DESC;'
+    'SELECT * FROM meals WHERE is_favorite = 1 AND deleted_at IS NULL ORDER BY updated_at DESC;'
   );
   const meals = await attachItemsToMeals(db, rows);
   const q = searchQuery?.trim().toLowerCase();
@@ -463,7 +546,7 @@ export async function getRecentMeals(
   limit = 20
 ): Promise<Meal[]> {
   const rows = await db.getAllAsync<MealRow>(
-    'SELECT * FROM meals ORDER BY eaten_at DESC, created_at DESC LIMIT ?;',
+    'SELECT * FROM meals WHERE deleted_at IS NULL ORDER BY eaten_at DESC, created_at DESC LIMIT ?;',
     [limit]
   );
   return attachItemsToMeals(db, rows);
@@ -486,7 +569,8 @@ export async function getDailySummaries(
     params.push(endDateKey);
   }
 
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  clauses.push('deleted_at IS NULL');
+  const where = `WHERE ${clauses.join(' AND ')}`;
   const rows = await db.getAllAsync<{
     date_key: string;
     total_calories: number;
@@ -540,7 +624,7 @@ export async function getDailySummaries(
 
 export async function getAllMealsWithItems(db: DbClient): Promise<Meal[]> {
   const rows = await db.getAllAsync<MealRow>(
-    'SELECT * FROM meals ORDER BY date_key DESC, eaten_at DESC;'
+    'SELECT * FROM meals WHERE deleted_at IS NULL ORDER BY date_key DESC, eaten_at DESC;'
   );
   return attachItemsToMeals(db, rows);
 }

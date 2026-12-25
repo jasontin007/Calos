@@ -1,19 +1,24 @@
-import type { CreateMealInput, Meal, MealItemDraft } from '@calos/shared';
+import type {
+  CreateMealInput,
+  Meal,
+  MealItemDraft,
+  MealSourceType,
+} from '@calos/shared';
 import { generateUuidV4, type DbClient } from '../db/client';
 import { createMeal } from '../db/repositories/mealsRepo';
 import { getLocalDateKey } from '../store/useAppStore';
 import { suggestMealTypeForDate } from '../store/useReviewDraftStore';
 
 /**
- * One-tap logging from Favorites (UX Quick Wins #6).
- *
- * Clones the favorite meal into today at the current time with its
- * original portions. This is a purely local insert: no review page,
- * no AI call, so it never consumes AI quota.
+ * One-tap re-logging clones: Favorites (UX Quick Wins #6) and the
+ * Frequent row (auto-detected meals eaten >= 2 times). Both clone an
+ * existing meal into today at the current time with its original
+ * portions; only the recorded `sourceType` differs. Purely local
+ * inserts: no review page, no AI call, so they never consume AI quota.
  */
 
 /**
- * Copies the favorite's thumbnail for the new meal and returns the new
+ * Copies the source meal's thumbnail for the new meal and returns the new
  * relative path (or null). Injected so this module stays free of the
  * native image pipeline and remains unit-testable; the screen passes
  * the same resolve + save flow the review page uses.
@@ -23,11 +28,12 @@ export type FavoritePhotoCopier = (
   newMealId: string
 ) => Promise<string | null>;
 
-export function buildFavoriteCloneInput(
+function buildCloneInput(
   meal: Meal,
   now: Date,
   mealId: string,
-  photoLocalUri: string | null
+  photoLocalUri: string | null,
+  sourceType: MealSourceType
 ): CreateMealInput {
   const items: MealItemDraft[] = meal.items.map((item, idx) => ({
     name: item.name,
@@ -49,7 +55,7 @@ export function buildFavoriteCloneInput(
     dateKey: getLocalDateKey(now),
     eatenAt: now.toISOString(),
     mealType: suggestMealTypeForDate(now),
-    sourceType: 'favorite_clone',
+    sourceType,
     title: meal.title,
     userNote: meal.userNote,
     photoLocalUri,
@@ -59,15 +65,35 @@ export function buildFavoriteCloneInput(
   };
 }
 
+export function buildFavoriteCloneInput(
+  meal: Meal,
+  now: Date,
+  mealId: string,
+  photoLocalUri: string | null
+): CreateMealInput {
+  return buildCloneInput(meal, now, mealId, photoLocalUri, 'favorite_clone');
+}
+
+/** Frequent-row clone: same semantics, tagged `frequent_clone`. */
+export function buildFrequentCloneInput(
+  meal: Meal,
+  now: Date,
+  mealId: string,
+  photoLocalUri: string | null
+): CreateMealInput {
+  return buildCloneInput(meal, now, mealId, photoLocalUri, 'frequent_clone');
+}
+
 export interface LogFavoriteMealOptions {
   now?: Date;
   copyPhoto?: FavoritePhotoCopier;
 }
 
-export async function logFavoriteMeal(
+async function logCloneMeal(
   db: DbClient,
   meal: Meal,
-  options: LogFavoriteMealOptions = {}
+  sourceType: MealSourceType,
+  options: LogFavoriteMealOptions
 ): Promise<Meal> {
   const now = options.now ?? new Date();
   const mealId = generateUuidV4();
@@ -84,8 +110,28 @@ export async function logFavoriteMeal(
 
   return createMeal(
     db,
-    buildFavoriteCloneInput(meal, now, mealId, photoLocalUri)
+    buildCloneInput(meal, now, mealId, photoLocalUri, sourceType)
   );
+}
+
+export async function logFavoriteMeal(
+  db: DbClient,
+  meal: Meal,
+  options: LogFavoriteMealOptions = {}
+): Promise<Meal> {
+  return logCloneMeal(db, meal, 'favorite_clone', options);
+}
+
+/**
+ * One-tap log from the Frequent row: clones the group's most recent
+ * meal (portions as last eaten, label sugar/sodium nulls preserved).
+ */
+export async function logFrequentMeal(
+  db: DbClient,
+  meal: Meal,
+  options: LogFavoriteMealOptions = {}
+): Promise<Meal> {
+  return logCloneMeal(db, meal, 'frequent_clone', options);
 }
 
 /**

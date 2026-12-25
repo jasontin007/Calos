@@ -6,6 +6,7 @@ export const MealSourceTypeSchema = z.enum([
   'photo_label',
   'text_ai',
   'favorite_clone',
+  'frequent_clone',
   'manual',
 ]);
 export type MealSourceType = z.infer<typeof MealSourceTypeSchema>;

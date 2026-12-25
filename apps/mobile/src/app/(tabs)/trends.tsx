@@ -391,6 +391,7 @@ export default function TrendsScreen() {
             <BentoEntrance index={1}>
               <View style={styles.kpiRow}>
                 <GlassCard
+                  variant="solid"
                   radius={18}
                   style={styles.kpiCard}
                   contentStyle={styles.kpiContent}
@@ -450,6 +451,7 @@ export default function TrendsScreen() {
                 </GlassCard>
 
                 <GlassCard
+                  variant="solid"
                   radius={18}
                   style={styles.kpiCard}
                   contentStyle={styles.kpiContent}
@@ -535,7 +537,7 @@ export default function TrendsScreen() {
 
             {/* Weight Smooth Trend Card (Expandable Log Form) */}
             <BentoEntrance index={3}>
-              <GlassCard radius={22} contentStyle={styles.card}>
+              <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
                 <WeightChart
                   logs={weightLogs}
                   unitSystem={profile.unitSystem}
@@ -551,8 +553,8 @@ export default function TrendsScreen() {
                       style={({ pressed }) => [
                         styles.logWeightToggleBtn,
                         {
-                          backgroundColor: colors.glassInner,
-                          borderColor: colors.glassBorder,
+                          backgroundColor: colors.bgSubtle,
+                          borderColor: colors.borderSubtle,
                           transform: [{ scale: pressed ? 0.94 : 1 }],
                         },
                       ]}
@@ -584,7 +586,7 @@ export default function TrendsScreen() {
                   <View
                     style={[
                       styles.weightEditorBox,
-                      { borderTopColor: colors.glassBorder },
+                      { borderTopColor: colors.borderSubtle },
                     ]}
                   >
                     <Text
@@ -608,9 +610,9 @@ export default function TrendsScreen() {
                             styles.input,
                             tabularNums(),
                             {
-                              backgroundColor: colors.glassInner,
+                              backgroundColor: colors.bgSubtle,
                               color: colors.textPrimary,
-                              borderColor: colors.glassBorder,
+                              borderColor: colors.borderSubtle,
                             },
                           ]}
                         />
@@ -619,8 +621,8 @@ export default function TrendsScreen() {
                         style={[
                           styles.unitPill,
                           {
-                            backgroundColor: colors.glassInner,
-                            borderColor: colors.glassBorder,
+                            backgroundColor: colors.bgSubtle,
+                            borderColor: colors.borderSubtle,
                           },
                         ]}
                       >
@@ -643,9 +645,9 @@ export default function TrendsScreen() {
                       style={[
                         styles.input,
                         {
-                          backgroundColor: colors.glassInner,
+                          backgroundColor: colors.bgSubtle,
                           color: colors.textPrimary,
-                          borderColor: colors.glassBorder,
+                          borderColor: colors.borderSubtle,
                         },
                       ]}
                     />

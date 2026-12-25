@@ -13,9 +13,17 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTranslation } from 'react-i18next';
-import { Heart, Moon, Sparkles, Sun, Sunrise, Trash2 } from 'lucide-react-native';
+import { Copy, Heart, Moon, Sparkles, Sun, Sunrise, Trash2 } from 'lucide-react-native';
 import type { Meal } from '@calos/shared';
 import { hapticLight, hapticMedium } from '../services/haptics';
+import {
+  SWIPE_ACTION_WIDTH,
+  SWIPE_ACTIVE_OFFSET_X,
+  SWIPE_FAIL_OFFSET_Y,
+  SWIPE_OPEN_WIDTH,
+  clampSwipeX,
+  resolveSwipeOpen,
+} from '../services/meal-swipe';
 import {
   checkThumbnailExists,
   resolveThumbnailUri,
@@ -37,11 +45,17 @@ export interface MealCardProps {
   onPress: () => void;
   onToggleFavorite: () => void;
   onDelete: () => void;
+  /** Swipe-revealed copy action (UX Quick Wins #3). */
+  onCopy?: () => void;
+  /**
+   * Controlled swipe-open state so the list keeps only one card open
+   * at a time. Omit for uncontrolled (single-card) use.
+   */
+  isSwipeOpen?: boolean;
+  onSwipeOpenChange?: (open: boolean) => void;
+  /** Fired when a swipe starts on a closed card (close any other). */
+  onSwipeStart?: () => void;
 }
-
-const SWIPE_ACTION_WIDTH = 82;
-const SWIPE_OPEN_THRESHOLD = -40;
-const SWIPE_AUTO_DELETE_THRESHOLD = -148;
 
 function formatTimeFromIso(iso: string): string {
   const date = new Date(iso);
@@ -54,14 +68,21 @@ function formatTimeFromIso(iso: string): string {
 }
 
 /**
- * Frosted glass MealCard with Bento press spring, favorite heart bounce + halo
- * ripple, and horizontal swipe-to-delete gesture.
+ * Solid list MealCard (UX Quick Wins #1) with Bento press spring,
+ * favorite heart bounce + halo ripple, and swipe-left to reveal
+ * copy / delete actions (#3, two 72px buttons, gesture-handler Pan;
+ * horizontal activation offset + vertical fail offset split the
+ * swipe from list scrolling).
  */
 export function MealCard({
   meal,
   onPress,
   onToggleFavorite,
   onDelete,
+  onCopy,
+  isSwipeOpen,
+  onSwipeOpenChange,
+  onSwipeStart,
 }: MealCardProps) {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
@@ -71,6 +92,18 @@ export function MealCard({
   const resolvedUri = resolveThumbnailUri(meal.photoLocalUri);
   const [imageValid, setImageValid] = useState<boolean>(Boolean(resolvedUri));
   const deletingRef = useRef(false);
+  const [internalSwipeOpen, setInternalSwipeOpen] = useState(false);
+  const swipeOpen = isSwipeOpen ?? internalSwipeOpen;
+  const openWidth = onCopy ? SWIPE_OPEN_WIDTH : SWIPE_ACTION_WIDTH;
+  const swipeOpenRef = useRef(swipeOpen);
+  swipeOpenRef.current = swipeOpen;
+
+  const setSwipeOpen = (open: boolean) => {
+    if (isSwipeOpen === undefined) {
+      setInternalSwipeOpen(open);
+    }
+    onSwipeOpenChange?.(open);
+  };
 
   const translateX = useSharedValue(0);
   const dragStartX = useSharedValue(0);
@@ -101,6 +134,19 @@ export function MealCard({
     };
   }, [meal.photoLocalUri, resolvedUri]);
 
+  // Parent-driven open/close (e.g. another card opened): spring to
+  // match. Skipped while this card is being deleted.
+  useEffect(() => {
+    if (deletingRef.current) {
+      return;
+    }
+    translateX.value = withSpring(
+      swipeOpen ? -openWidth : 0,
+      BENTO_SPRING_SNAPPY
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [swipeOpen]);
+
   const triggerCollapseAndDelete = () => {
     if (deletingRef.current) {
       return;
@@ -126,36 +172,45 @@ export function MealCard({
     );
   };
 
+  const handleSwipeSettle = (open: boolean) => {
+    if (open && !swipeOpenRef.current) {
+      hapticLight();
+    }
+    setSwipeOpen(open);
+  };
+
   const panGesture = usePanGesture({
-    activeOffsetX: [-14, 14],
-    failOffsetY: [-12, 12],
+    // Horizontal/vertical split: activate only after clear sideways
+    // travel, fail if the finger moves vertically first (scroll).
+    activeOffsetX: [-SWIPE_ACTIVE_OFFSET_X, SWIPE_ACTIVE_OFFSET_X],
+    failOffsetY: [-SWIPE_FAIL_OFFSET_Y, SWIPE_FAIL_OFFSET_Y],
     onBegin: () => {
       'worklet';
       dragStartX.value = translateX.value;
+      if (onSwipeStart) {
+        scheduleOnRN(onSwipeStart);
+      }
     },
     onUpdate: (event) => {
       'worklet';
-      const nextX = dragStartX.value + event.translationX;
-      translateX.value = Math.max(-164, Math.min(0, nextX));
+      translateX.value = clampSwipeX(dragStartX.value + event.translationX, openWidth);
     },
     onDeactivate: (event) => {
       'worklet';
-      if (
-        event.translationX < SWIPE_AUTO_DELETE_THRESHOLD ||
-        translateX.value < SWIPE_AUTO_DELETE_THRESHOLD
-      ) {
-        scheduleOnRN(triggerCollapseAndDelete);
-        return;
-      }
-
-      if (translateX.value < SWIPE_OPEN_THRESHOLD) {
-        translateX.value = withSpring(-SWIPE_ACTION_WIDTH, BENTO_SPRING_SNAPPY);
-        scheduleOnRN(hapticLight);
-      } else {
-        translateX.value = withSpring(0, BENTO_SPRING_SNAPPY);
-      }
+      const open = resolveSwipeOpen(translateX.value, event.velocityX, openWidth);
+      translateX.value = withSpring(
+        open ? -openWidth : 0,
+        BENTO_SPRING_SNAPPY
+      );
+      scheduleOnRN(handleSwipeSettle, open);
     },
   });
+
+  const handleCopyPress = () => {
+    setSwipeOpen(false);
+    translateX.value = withSpring(0, BENTO_SPRING_SNAPPY);
+    onCopy?.();
+  };
 
   const handleHeartPress = () => {
     hapticMedium();
@@ -191,7 +246,7 @@ export function MealCard({
   }));
 
   const deleteActionStyle = useAnimatedStyle(() => {
-    const progress = Math.min(1, Math.abs(translateX.value) / SWIPE_ACTION_WIDTH);
+    const progress = Math.min(1, Math.abs(translateX.value) / openWidth);
     return {
       opacity: progress,
       transform: [{ scale: 0.85 + 0.15 * progress }],
@@ -212,20 +267,39 @@ export function MealCard({
   return (
     <Animated.View style={[styles.swipeShell, rowAnimStyle]}>
       <Animated.View
-        style={[
-          styles.deleteBehind,
-          { backgroundColor: colors.statusOver },
-          deleteActionStyle,
-        ]}
+        style={[styles.actionsBehind, { width: openWidth }, deleteActionStyle]}
       >
+        {onCopy && (
+          <Pressable
+            onPress={handleCopyPress}
+            accessibilityRole="button"
+            accessibilityLabel={t('today.copyMeal', { title: meal.title })}
+            style={[
+              styles.actionBtn,
+              styles.copyActionBtn,
+              { backgroundColor: colors.brandSecondary },
+            ]}
+          >
+            <Copy size={18} color={colors.textInverse} />
+            <Text style={[styles.actionLabel, { color: colors.textInverse }]}>
+              {t('common.copy')}
+            </Text>
+          </Pressable>
+        )}
         <Pressable
           onPress={triggerCollapseAndDelete}
           accessibilityRole="button"
-          accessibilityLabel={t('common.delete')}
-          style={styles.deleteBtn}
+          accessibilityLabel={t('today.deleteMealAction', {
+            title: meal.title,
+          })}
+          style={[
+            styles.actionBtn,
+            onCopy ? styles.deleteActionBtn : styles.singleActionBtn,
+            { backgroundColor: colors.statusOver },
+          ]}
         >
           <Trash2 size={18} color={colors.textInverse} />
-          <Text style={[styles.deleteLabel, { color: colors.textInverse }]}>
+          <Text style={[styles.actionLabel, { color: colors.textInverse }]}>
             {t('common.delete')}
           </Text>
         </Pressable>
@@ -236,6 +310,7 @@ export function MealCard({
           <Pressable
             onPress={() => {
               if (translateX.value < -20) {
+                setSwipeOpen(false);
                 translateX.value = withSpring(0, BENTO_SPRING_SNAPPY);
                 return;
               }
@@ -252,14 +327,14 @@ export function MealCard({
               }
             }}
           >
-            <GlassCard radius={20} contentStyle={styles.cardContent}>
+            <GlassCard variant="solid" radius={18} contentStyle={styles.cardContent}>
               <View
                 style={[
                   styles.thumbContainer,
                   imageValid && resolvedUri
                     ? {
-                        backgroundColor: colors.glassInner,
-                        borderColor: colors.glassBorder,
+                        backgroundColor: colors.bgSubtle,
+                        borderColor: colors.borderSubtle,
                         borderWidth: 1,
                       }
                     : {
@@ -386,24 +461,32 @@ const styles = StyleSheet.create({
     position: 'relative',
     justifyContent: 'center',
   },
-  deleteBehind: {
+  actionsBehind: {
     position: 'absolute',
     right: 0,
     top: 2,
     bottom: 2,
-    width: SWIPE_ACTION_WIDTH,
-    borderRadius: RADII.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: 'row',
   },
-  deleteBtn: {
-    width: '100%',
+  actionBtn: {
+    width: SWIPE_ACTION_WIDTH,
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
   },
-  deleteLabel: {
+  copyActionBtn: {
+    borderTopLeftRadius: RADII.lg,
+    borderBottomLeftRadius: RADII.lg,
+  },
+  deleteActionBtn: {
+    borderTopRightRadius: RADII.lg,
+    borderBottomRightRadius: RADII.lg,
+  },
+  singleActionBtn: {
+    borderRadius: RADII.lg,
+  },
+  actionLabel: {
     fontSize: 12,
     fontWeight: '700',
   },

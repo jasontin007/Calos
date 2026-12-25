@@ -1,6 +1,6 @@
 import type { DbClient } from './client';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 const SCHEMA_V1_DDL = `
 CREATE TABLE IF NOT EXISTS user_profile (
@@ -132,6 +132,19 @@ export async function runMigrations(db: DbClient): Promise<void> {
         ALTER TABLE meal_items ADD COLUMN base_sodium_mg REAL;
       `);
       await db.execAsync('PRAGMA user_version = 2;');
+    });
+  }
+
+  if (currentVersion < 3) {
+    // UX Quick Wins #3 soft delete: deleting a meal stamps deleted_at
+    // and hides it from every read; the row (and its thumbnail) is
+    // only hard-deleted once the 5s undo window expires. NULL = live.
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE meals ADD COLUMN deleted_at TEXT;
+        CREATE INDEX IF NOT EXISTS idx_meals_deleted_at ON meals(deleted_at);
+      `);
+      await db.execAsync('PRAGMA user_version = 3;');
     });
   }
 }

@@ -24,6 +24,7 @@ import {
   Clock,
   Pencil,
   Plus,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react-native';
 import {
@@ -87,6 +88,10 @@ import {
   pickerValueFromState,
   type MealPickerMode,
 } from '../services/meal-datetime-picker';
+import {
+  createReviewSnapshot,
+  type ReviewSnapshot,
+} from '../services/review-snapshot';
 import { useAppStore } from '../store/useAppStore';
 import { useReviewDraftStore } from '../store/useReviewDraftStore';
 import { useToastStore } from '../store/useToastStore';
@@ -233,6 +238,13 @@ export default function ReviewScreen() {
 
   const [refineInstruction, setRefineInstruction] = useState('');
   const [isRefining, setIsRefining] = useState(false);
+  // Pre-refine snapshot for one-tap restore (UX Quick Wins #2).
+  // Memory only; any manual edit invalidates it.
+  const [refineSnapshot, setRefineSnapshot] =
+    useState<ReviewSnapshot | null>(null);
+  const invalidateSnapshot = useCallback(() => {
+    setRefineSnapshot((prev) => (prev ? null : prev));
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<{
@@ -272,6 +284,7 @@ export default function ReviewScreen() {
       setLabelPortionValue(defaultLabelPortionValue(draft.label));
     }
     chipTouchedRef.current = false;
+    setRefineSnapshot(null);
     setChipSelection(defaultQuickChipSelection(draft.aiCategory, null));
     setRememberedGroups([]);
     setPreviewFailed(false);
@@ -350,6 +363,7 @@ export default function ReviewScreen() {
 
   const handleChipPress = useCallback(
     (groupId: string, chipId: string) => {
+      invalidateSnapshot();
       hapticSelection();
       chipTouchedRef.current = true;
       setChipSelection((prev) => {
@@ -363,13 +377,14 @@ export default function ReviewScreen() {
         return next;
       });
     },
-    [aiCategory, db]
+    [aiCategory, db, invalidateSnapshot]
   );
   const handleLabelPortionChange = useCallback(
     (rawValue: number) => {
       if (!draft.label) {
         return;
       }
+      invalidateSnapshot();
       const value = snapLabelPortionValue(draft.label, rawValue);
       setLabelPortionValue(value);
       const built = buildLabelItemDraft(draft.label, value, locale);
@@ -384,7 +399,7 @@ export default function ReviewScreen() {
         return [nextItem, ...prev.slice(1)];
       });
     },
-    [draft.label, locale]
+    [draft.label, locale, invalidateSnapshot]
   );
 
   const targetTotalCalories = Math.round(totals.totalCalories);
@@ -451,16 +466,25 @@ export default function ReviewScreen() {
     ]);
   }, [draft, router, t]);
 
-  const handleUpdateItem = useCallback((index: number, updated: MealItemDraft) => {
-    setItems((prev) => prev.map((it, i) => (i === index ? updated : it)));
-    setValidationError(null);
-  }, []);
+  const handleUpdateItem = useCallback(
+    (index: number, updated: MealItemDraft) => {
+      invalidateSnapshot();
+      setItems((prev) => prev.map((it, i) => (i === index ? updated : it)));
+      setValidationError(null);
+    },
+    [invalidateSnapshot]
+  );
 
-  const handleDeleteItem = useCallback((index: number) => {
-    setItems((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+  const handleDeleteItem = useCallback(
+    (index: number) => {
+      invalidateSnapshot();
+      setItems((prev) => prev.filter((_, i) => i !== index));
+    },
+    [invalidateSnapshot]
+  );
 
   const handleAddItem = useCallback(() => {
+    invalidateSnapshot();
     setValidationError(null);
     setItems((prev) => [
       ...prev,
@@ -476,7 +500,7 @@ export default function ReviewScreen() {
         sortOrder: prev.length,
       },
     ]);
-  }, [locale]);
+  }, [locale, invalidateSnapshot]);
 
   const handleRefine = useCallback(async () => {
     if (!deviceId || isRefining) {
@@ -489,6 +513,19 @@ export default function ReviewScreen() {
 
     setBannerError(null);
     setIsRefining(true);
+
+    // Capture the pre-refine version; only kept if refine succeeds.
+    const snapshot = createReviewSnapshot({
+      mealTitle,
+      mealType,
+      aiConfidence,
+      aiCategory,
+      aiAssumption,
+      items,
+      chipSelection,
+      rememberedGroups,
+      totalCalories: totals.totalCalories,
+    });
 
     try {
       const currentAnalysisSourceKind =
@@ -581,6 +618,7 @@ export default function ReviewScreen() {
         }))
       );
       setRefineInstruction('');
+      setRefineSnapshot(snapshot);
       hapticSuccess();
       showToast({
         message: t('review.refinedToast'),
@@ -615,6 +653,8 @@ export default function ReviewScreen() {
     aiCategory,
     aiAssumption,
     chipDelta,
+    chipSelection,
+    rememberedGroups,
     items,
     totals,
     apiBaseUrl,
@@ -622,6 +662,37 @@ export default function ReviewScreen() {
     showToast,
     t,
   ]);
+
+  const handleRestoreSnapshot = useCallback(() => {
+    if (!refineSnapshot) {
+      return;
+    }
+    setMealTitle(refineSnapshot.mealTitle);
+    setMealType(refineSnapshot.mealType);
+    setAiConfidence(refineSnapshot.aiConfidence);
+    setAiCategory(refineSnapshot.aiCategory);
+    setAiAssumption(refineSnapshot.aiAssumption);
+    setItems(refineSnapshot.items.map((item) => ({ ...item })));
+    // Restored chips are the user's previous choice; do not let the
+    // preference loader re-apply remembered chips on category change.
+    chipTouchedRef.current = true;
+    setChipSelection(
+      Object.fromEntries(
+        Object.entries(refineSnapshot.chipSelection).map(
+          ([groupId, chipIds]) => [groupId, [...chipIds]]
+        )
+      )
+    );
+    setRememberedGroups([...refineSnapshot.rememberedGroups]);
+    setRefineSnapshot(null);
+    setValidationError(null);
+    hapticSuccess();
+    showToast({
+      message: t('review.restoredToast'),
+      tone: 'success',
+      durationMs: 2000,
+    });
+  }, [refineSnapshot, showToast, t]);
 
   const handleSaveMeal = useCallback(async () => {
     if (!db || isSaving) {
@@ -799,6 +870,123 @@ export default function ReviewScreen() {
               {t('review.title')}
             </Text>
             <View style={styles.headerSpacer} />
+          </View>
+
+          {/* Sticky summary (UX Quick Wins #2): always visible above
+              the scroll area, values update live with chips / portion
+              / edits. Shown in label mode too (no AI refine there). */}
+          <View
+            style={[
+              styles.stickySummary,
+              {
+                backgroundColor: colors.glassSurfaceStrong,
+                borderColor: colors.glassBorder,
+              },
+            ]}
+          >
+            <View style={styles.stickySummaryTopRow}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.stickySummaryTitle,
+                  { color: colors.textPrimary },
+                ]}
+              >
+                {mealTitle.trim() ||
+                  items[0]?.name ||
+                  t('review.mealTitleLabel')}
+              </Text>
+              <View
+                style={[
+                  styles.stickyCategoryPill,
+                  { backgroundColor: colors.brandPrimarySoft },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.stickyCategoryText,
+                    { color: colors.brandPrimary },
+                  ]}
+                >
+                  {t(`review.categories.${aiCategory}`)}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.stickySummaryBottomRow}>
+              <View style={styles.stickyKcalRow}>
+                <Text
+                  style={[
+                    styles.stickyKcalVal,
+                    tabularNums(),
+                    { color: colors.brandPrimary },
+                  ]}
+                >
+                  {displayCalories}
+                </Text>
+                <Text
+                  style={[
+                    styles.stickyKcalUnit,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {t('common.kcal')}
+                </Text>
+              </View>
+              <Text
+                style={[
+                  styles.stickyMacros,
+                  tabularNums(),
+                  { color: colors.textSecondary },
+                ]}
+                numberOfLines={1}
+              >
+                {t('common.protein')}{' '}
+                <Text style={{ color: colors.macroProtein }}>
+                  {totals.totalProteinG}g
+                </Text>
+                {'  '}
+                {t('common.carbs')}{' '}
+                <Text style={{ color: colors.macroCarbs }}>
+                  {totals.totalCarbsG}g
+                </Text>
+                {'  '}
+                {t('common.fat')}{' '}
+                <Text style={{ color: colors.macroFat }}>
+                  {totals.totalFatG}g
+                </Text>
+              </Text>
+            </View>
+            {refineSnapshot && (
+              <Pressable
+                onPress={handleRestoreSnapshot}
+                accessibilityRole="button"
+                accessibilityLabel={t('review.restorePrevious', {
+                  kcal: refineSnapshot.totalCalories,
+                })}
+                style={({ pressed }) => [
+                  styles.restoreBtn,
+                  {
+                    backgroundColor: colors.brandPrimarySoft,
+                    borderColor: colors.brandPrimary,
+                    opacity: pressed ? 0.85 : 1,
+                    transform: [{ scale: pressed ? 0.98 : 1 }],
+                  },
+                ]}
+              >
+                <RotateCcw size={14} color={colors.brandPrimary} />
+                <Text
+                  style={[
+                    styles.restoreBtnText,
+                    tabularNums(),
+                    { color: colors.brandPrimary },
+                  ]}
+                >
+                  {t('review.restorePrevious', {
+                    kcal: refineSnapshot.totalCalories,
+                  })}
+                </Text>
+              </Pressable>
+            )}
           </View>
 
           <ScrollView
@@ -1243,7 +1431,10 @@ export default function ReviewScreen() {
                 </Text>
                 <TextInput
                   value={mealTitle}
-                  onChangeText={setMealTitle}
+                  onChangeText={(text) => {
+                    invalidateSnapshot();
+                    setMealTitle(text);
+                  }}
                   placeholder={t('review.mealTitleLabel')}
                   placeholderTextColor={colors.textSecondary}
                   style={[
@@ -1340,6 +1531,7 @@ export default function ReviewScreen() {
                       <Pressable
                         key={mt}
                         onPress={() => {
+                          invalidateSnapshot();
                           hapticSelection();
                           setMealType(mt);
                         }}
@@ -1565,6 +1757,7 @@ export default function ReviewScreen() {
               });
               setPickerMode(null);
               if (next) {
+                invalidateSnapshot();
                 hapticSelection();
                 setValidationError(null);
                 setDateKey(next.dateKey);
@@ -1609,6 +1802,74 @@ const styles = StyleSheet.create({
   },
   headerSpacer: {
     width: 40,
+  },
+  stickySummary: {
+    marginHorizontal: 12,
+    marginBottom: SPACING.sm,
+    borderWidth: 1,
+    borderRadius: RADII.xl,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+    gap: 2,
+  },
+  stickySummaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  stickySummaryTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  stickyCategoryPill: {
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+  },
+  stickyCategoryText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  stickySummaryBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  stickyKcalRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 4,
+  },
+  stickyKcalVal: {
+    fontSize: 26,
+    fontWeight: '900',
+    lineHeight: 30,
+  },
+  stickyKcalUnit: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  stickyMacros: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  restoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  restoreBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
   },
   scrollContent: {
     paddingHorizontal: 12,

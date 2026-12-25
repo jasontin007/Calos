@@ -15,7 +15,13 @@ export interface GlassCardProps {
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
   strong?: boolean;
-  variant?: 'default' | 'hero' | 'soft';
+  /**
+   * `solid` is the opaque list-card surface (UX Quick Wins #1):
+   * bgSurface + borderSubtle, no blur/specular rim, so long lists
+   * stay readable and scroll without a BlurView per row. Glass stays
+   * for hero summaries, the tab bar and modals.
+   */
+  variant?: 'default' | 'hero' | 'soft' | 'solid';
   radius?: number;
   blurOnAndroid?: boolean;
   intensity?: number;
@@ -32,30 +38,43 @@ export function GlassCard({
   contentStyle,
   strong = false,
   variant = 'default',
-  radius = RADII.xl,
+  radius,
   blurOnAndroid = false,
   intensity = 44,
 }: GlassCardProps) {
   const { colors, isDark } = useTheme();
   const isSoft = variant === 'soft';
+  const isSolid = variant === 'solid';
+  // Solid list cards default to the tighter 18 radius from the spec;
+  // glass surfaces keep the previous xl default.
+  const effectiveRadius = radius ?? (isSolid ? 18 : RADII.xl);
   const useNativeBlur =
     !isSoft &&
+    !isSolid &&
     (Platform.OS === 'ios' || (Platform.OS === 'android' && blurOnAndroid));
 
-  const surfaceBg = isSoft
-    ? colors.glassInner
-    : strong
-      ? colors.glassSurfaceStrong
-      : colors.glassSurface;
+  const surfaceBg = isSolid
+    ? colors.bgSurface
+    : isSoft
+      ? colors.glassInner
+      : strong
+        ? colors.glassSurfaceStrong
+        : colors.glassSurface;
 
   const effectiveIntensity = variant === 'hero' ? Math.max(intensity, 52) : intensity;
 
   return (
     <View
       style={[
-        isSoft ? styles.outerSoft : variant === 'hero' ? styles.outerHero : styles.outer,
+        isSoft
+          ? styles.outerSoft
+          : isSolid
+            ? styles.outerSolid
+            : variant === 'hero'
+              ? styles.outerHero
+              : styles.outer,
         !isSoft && { shadowColor: colors.glassShadow },
-        { borderRadius: radius },
+        { borderRadius: effectiveRadius },
         style,
       ]}
     >
@@ -63,8 +82,8 @@ export function GlassCard({
         style={[
           styles.clipFrame,
           {
-            borderRadius: radius,
-            borderColor: colors.glassBorder,
+            borderRadius: effectiveRadius,
+            borderColor: isSolid ? colors.borderSubtle : colors.glassBorder,
             backgroundColor: useNativeBlur ? 'transparent' : surfaceBg,
           },
         ]}
@@ -83,16 +102,18 @@ export function GlassCard({
           </>
         )}
 
-        <View
-          pointerEvents="none"
-          style={[
-            styles.topSpecularRim,
-            {
-              backgroundColor: colors.glassSpecularRim,
-              opacity: isSoft ? 0.55 : 0.9,
-            },
-          ]}
-        />
+        {!isSolid && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.topSpecularRim,
+              {
+                backgroundColor: colors.glassSpecularRim,
+                opacity: isSoft ? 0.55 : 0.9,
+              },
+            ]}
+          />
+        )}
 
         <View style={contentStyle}>{children}</View>
       </View>
@@ -115,6 +136,12 @@ const styles = StyleSheet.create({
   },
   outerSoft: {
     elevation: 0,
+  },
+  outerSolid: {
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 1,
+    shadowRadius: 8,
+    elevation: Platform.OS === 'android' ? 1 : 2,
   },
   clipFrame: {
     overflow: 'hidden',

@@ -16,11 +16,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, {
   Circle,
-  Defs,
   Line,
-  LinearGradient as SvgLinearGradient,
   Path,
-  Stop,
   Text as SvgText,
 } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +28,7 @@ import {
   type WeightLog,
 } from '@calos/shared';
 import { hapticSelection } from '../services/haptics';
+import { computeWeightMovingAverage } from '../services/trend-charts';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADII, SPACING, TYPOGRAPHY, tabularNums } from '../theme/tokens';
 
@@ -46,6 +44,19 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
+}
+
+function approxPathLength(
+  coords: ReadonlyArray<{ x: number; y: number }>
+): number {
+  let len = 0;
+  for (let i = 1; i < coords.length; i += 1) {
+    len += Math.hypot(
+      coords[i].x - coords[i - 1].x,
+      coords[i].y - coords[i - 1].y
+    );
+  }
+  return Math.max(1, Math.round(len * 1.15));
 }
 
 /**
@@ -119,6 +130,30 @@ export function WeightChart({
     });
   }, [logs, unitSystem]);
 
+  // 7-day moving average over recorded days only (UX Quick Wins #4);
+  // averages stay null below 3 points so no line is drawn.
+  const movingAverages = useMemo(
+    () => computeWeightMovingAverage(points),
+    [points]
+  );
+  const averageByDateKey = useMemo(
+    () =>
+      new Map(movingAverages.map((entry) => [entry.dateKey, entry.average])),
+    [movingAverages]
+  );
+  const hasMovingAverage = movingAverages.some(
+    (entry) => entry.average !== null
+  );
+  const latestAverage = useMemo(() => {
+    for (let i = movingAverages.length - 1; i >= 0; i -= 1) {
+      const average = movingAverages[i].average;
+      if (average !== null) {
+        return average;
+      }
+    }
+    return null;
+  }, [movingAverages]);
+
   const [selectedIdx, setSelectedIdx] = useState<number>(() =>
     Math.max(0, points.length - 1)
   );
@@ -134,7 +169,7 @@ export function WeightChart({
         : round1(targetWeightKg)
       : null;
 
-  const { coords, yMin, yMax, svgHeight, paddingTop, paddingBottom, paddingLeft, plotWidth, plotHeight, curvePath, areaPath, approxLength } =
+  const { coords, yMin, yMax, svgHeight, paddingTop, paddingBottom, paddingLeft, plotWidth, plotHeight, curvePath, primaryPath, approxLength } =
     useMemo(() => {
       const svgH = 112;
       const padT = 12;
@@ -156,12 +191,17 @@ export function WeightChart({
           plotWidth: plotW,
           plotHeight: plotH,
           curvePath: '',
-          areaPath: '',
+          primaryPath: '',
           approxLength: 1,
         };
       }
 
       const values = points.map((p) => p.value);
+      for (const entry of movingAverages) {
+        if (entry.average !== null) {
+          values.push(entry.average);
+        }
+      }
       if (targetValue !== null) {
         values.push(targetValue);
       }
@@ -179,23 +219,27 @@ export function WeightChart({
             ? padL + plotW / 2
             : padL + (idx / (points.length - 1)) * plotW;
         const y = padT + plotH * (1 - (pt.value - minBound) / span);
-        return { ...pt, x, y };
+        const average = averageByDateKey.get(pt.dateKey) ?? null;
+        const averageY =
+          average === null
+            ? null
+            : padT + plotH * (1 - (average - minBound) / span);
+        return { ...pt, x, y, average, averageY };
       });
 
       const bezier = buildSmoothBezierPath(mapped, padT, padT + plotH);
-      const bottomY = padT + plotH;
-      const area =
-        mapped.length >= 2 && bezier
-          ? `${bezier} L ${mapped[mapped.length - 1].x.toFixed(1)} ${bottomY.toFixed(1)} L ${mapped[0].x.toFixed(1)} ${bottomY.toFixed(1)} Z`
+      const averageCoords = mapped
+        .filter((pt) => pt.averageY !== null)
+        .map((pt) => ({ x: pt.x, y: pt.averageY as number }));
+      const averageBezier =
+        averageCoords.length >= 2
+          ? buildSmoothBezierPath(averageCoords, padT, padT + plotH)
           : '';
-
-      let len = 0;
-      for (let i = 1; i < mapped.length; i += 1) {
-        const dx = mapped[i].x - mapped[i - 1].x;
-        const dy = mapped[i].y - mapped[i - 1].y;
-        len += Math.hypot(dx, dy);
-      }
-      const safeLen = Math.max(1, Math.round(len * 1.15));
+      // The draw-in animation follows the emphasised line: the yellow
+      // moving average when present, otherwise the daily line.
+      const primaryCoords =
+        averageCoords.length >= 2 ? averageCoords : mapped;
+      const safeLen = approxPathLength(primaryCoords);
 
       return {
         coords: mapped,
@@ -208,10 +252,10 @@ export function WeightChart({
         plotWidth: plotW,
         plotHeight: plotH,
         curvePath: bezier,
-        areaPath: area,
+        primaryPath: averageBezier || bezier,
         approxLength: safeLen,
       };
-    }, [points, targetValue, chartWidth]);
+    }, [points, movingAverages, averageByDateKey, targetValue, chartWidth]);
 
   const drawProgressSv = useSharedValue(reducedMotion ? 1 : 0);
 
@@ -227,7 +271,7 @@ export function WeightChart({
       easing: Easing.out(Easing.cubic),
     });
     return () => cancelAnimation(drawProgressSv);
-  }, [curvePath, approxLength, coords.length, reducedMotion, drawProgressSv]);
+  }, [primaryPath, approxLength, coords.length, reducedMotion, drawProgressSv]);
 
   const animatedPathProps = useAnimatedProps(() => ({
     strokeDashoffset: Math.max(0, approxLength * (1 - drawProgressSv.value)),
@@ -248,8 +292,8 @@ export function WeightChart({
           style={[
             styles.emptyBox,
             {
-              backgroundColor: colors.glassInner,
-              borderColor: colors.glassBorder,
+              backgroundColor: colors.bgSubtle,
+              borderColor: colors.borderSubtle,
             },
           ]}
         >
@@ -296,8 +340,8 @@ export function WeightChart({
                 style={[
                   styles.dateBadge,
                   {
-                    backgroundColor: colors.glassInner,
-                    borderColor: colors.glassBorder,
+                    backgroundColor: colors.bgSubtle,
+                    borderColor: colors.borderSubtle,
                   },
                 ]}
               >
@@ -353,27 +397,6 @@ export function WeightChart({
 
       <View onLayout={handleLayout} style={styles.chartBox}>
         <Svg width={chartWidth} height={svgHeight}>
-          <Defs>
-            <SvgLinearGradient
-              id="weightAreaGrad"
-              x1="0%"
-              y1="0%"
-              x2="0%"
-              y2="100%"
-            >
-              <Stop
-                offset="0%"
-                stopColor={colors.brandSecondary}
-                stopOpacity={0.28}
-              />
-              <Stop
-                offset="100%"
-                stopColor={colors.brandSecondary}
-                stopOpacity={0}
-              />
-            </SvgLinearGradient>
-          </Defs>
-
           {targetValue !== null && (
             <Line
               x1={paddingLeft}
@@ -387,18 +410,34 @@ export function WeightChart({
             />
           )}
 
-          {coords.length >= 2 && areaPath.length > 0 && (
-            <Path d={areaPath} fill="url(#weightAreaGrad)" />
-          )}
-
-          {coords.length >= 2 && curvePath.length > 0 && (
-            <AnimatedPath
+          {/* Daily readings: thin grey line under the average */}
+          {hasMovingAverage && coords.length >= 2 && curvePath.length > 0 && (
+            <Path
               d={curvePath}
               fill="none"
-              stroke={colors.brandSecondary}
-              strokeWidth={2.8}
+              stroke={colors.textSecondary}
+              strokeWidth={1.5}
               strokeLinejoin="round"
               strokeLinecap="round"
+              opacity={0.8}
+            />
+          )}
+
+          {/* 7-day moving average: thick yellow line; without enough
+              points this animates the daily grey line instead. */}
+          {coords.length >= 2 && primaryPath.length > 0 && (
+            <AnimatedPath
+              d={primaryPath}
+              fill="none"
+              stroke={
+                hasMovingAverage
+                  ? colors.statusWarning
+                  : colors.textSecondary
+              }
+              strokeWidth={hasMovingAverage ? 3 : 1.5}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              opacity={hasMovingAverage ? 1 : 0.8}
               strokeDasharray={`${approxLength} ${approxLength}`}
               animatedProps={animatedPathProps}
             />
@@ -421,7 +460,7 @@ export function WeightChart({
                     cy={pt.y}
                     r={isSelected ? 5.5 : 3.5}
                     fill="#FFFFFF"
-                    stroke={colors.brandSecondary}
+                    stroke={colors.textSecondary}
                     strokeWidth={isSelected ? 2.8 : 2}
                   />
                 )}
@@ -467,8 +506,51 @@ export function WeightChart({
         </View>
       </View>
 
-      {targetValue !== null && (
-        <View style={styles.legendRow}>
+      <View style={styles.legendRow}>
+        <View style={styles.legendItem}>
+          <Svg width={18} height={8}>
+            <Line
+              x1={0}
+              y1={4}
+              x2={18}
+              y2={4}
+              stroke={colors.textSecondary}
+              strokeWidth={1.5}
+              opacity={0.8}
+            />
+          </Svg>
+          <Text style={[styles.legendText, { color: colors.textSecondary }]}>
+            {t('trends.weightDailyLegend')}
+          </Text>
+        </View>
+
+        {hasMovingAverage && latestAverage !== null && (
+          <View style={styles.legendItem}>
+            <Svg width={18} height={8}>
+              <Line
+                x1={0}
+                y1={4}
+                x2={18}
+                y2={4}
+                stroke={colors.statusWarning}
+                strokeWidth={3}
+                strokeLinecap="round"
+              />
+            </Svg>
+            <Text
+              style={[
+                styles.legendText,
+                tabularNums(),
+                { color: colors.textSecondary },
+              ]}
+            >
+              {t('trends.weightMovingAverageLegend')}{' '}
+              {latestAverage.toFixed(1)} {unitLabel}
+            </Text>
+          </View>
+        )}
+
+        {targetValue !== null && (
           <View style={styles.legendItem}>
             <Svg width={18} height={8}>
               <Line
@@ -493,7 +575,13 @@ export function WeightChart({
               {unitLabel}
             </Text>
           </View>
-        </View>
+        )}
+      </View>
+
+      {!hasMovingAverage && (
+        <Text style={[styles.hintText, { color: colors.textSecondary }]}>
+          {t('trends.weightMovingAverageHint')}
+        </Text>
       )}
     </View>
   );
@@ -566,9 +654,14 @@ const styles = StyleSheet.create({
   },
   legendRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
     flexWrap: 'wrap',
     gap: SPACING.md,
+  },
+  hintText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    lineHeight: 16,
   },
   legendItem: {
     flexDirection: 'row',

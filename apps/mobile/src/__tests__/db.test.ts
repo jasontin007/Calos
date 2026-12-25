@@ -37,14 +37,14 @@ describe('SQLite migrations & repositories', () => {
     handle.close();
   });
 
-  it('sets PRAGMA user_version = 2, foreign_keys = ON, and seeds defaults idempotently', async () => {
+  it('sets PRAGMA user_version = 3, foreign_keys = ON, and seeds defaults idempotently', async () => {
     const version = await handle.client.getFirstAsync<{ user_version: number }>(
       'PRAGMA user_version;'
     );
     const fk = await handle.client.getFirstAsync<{ foreign_keys: number }>(
       'PRAGMA foreign_keys;'
     );
-    expect(version?.user_version).toBe(2);
+    expect(version?.user_version).toBe(3);
     expect(fk?.foreign_keys).toBe(1);
 
     // Run migrations a second time to verify idempotency

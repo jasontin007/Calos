@@ -298,7 +298,7 @@ describe('label sugar/sodium persistence', () => {
       const version = await old.client.getFirstAsync<{ user_version: number }>(
         'PRAGMA user_version;'
       );
-      expect(version?.user_version).toBe(2);
+      expect(version?.user_version).toBe(3);
 
       const meal = await getMealById(old.client, 'old-1');
       expect(meal?.title).toBe('舊餐點');

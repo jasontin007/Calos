@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Heart, Moon, Plus, Search, Sparkles, Sun, Sunrise, X } from 'lucide-react-native';
-import type { Meal, MealItemDraft } from '@calos/shared';
+import type { Meal } from '@calos/shared';
 import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
 import { GlassCard } from '../../components/GlassCard';
@@ -22,21 +22,19 @@ import {
   getFavoriteMeals,
   toggleFavorite,
 } from '../../db/repositories/mealsRepo';
+import { logFavoriteMeal } from '../../services/favorite-log';
 import {
   hapticLight,
   hapticMedium,
-  hapticSelection,
+  hapticSuccess,
+  hapticWarning,
 } from '../../services/haptics';
 import {
   checkThumbnailExists,
   resolveThumbnailUri,
+  saveMealThumbnail,
 } from '../../services/image-service';
-import { useAppStore } from '../../store/useAppStore';
-import {
-  buildEatenAtIso,
-  suggestMealTypeForDate,
-  useReviewDraftStore,
-} from '../../store/useReviewDraftStore';
+import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
@@ -82,12 +80,12 @@ function FavoriteThumbnail({
         styles.thumbBox,
         valid && uri
           ? {
-              backgroundColor: colors.glassInner,
-              borderColor: colors.glassBorder,
+              backgroundColor: colors.bgSubtle,
+              borderColor: colors.borderSubtle,
             }
           : {
               backgroundColor: mealAccent.tint,
-              borderColor: colors.glassBorder,
+              borderColor: colors.borderSubtle,
             },
       ]}
     >
@@ -117,16 +115,21 @@ export default function FavoritesScreen() {
   const router = useRouter();
 
   const db = useAppStore((s) => s.db);
-  const selectedDateKey = useAppStore((s) => s.selectedDateKey);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
-  const setDraft = useReviewDraftStore((s) => s.setDraft);
+  const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
   const showToast = useToastStore((s) => s.showToast);
 
   const [query, setQuery] = useState('');
   const [favorites, setFavorites] = useState<Meal[]>([]);
   const [loading, setLoading] = useState(true);
   const hasLoadedRef = useRef(false);
+  // Meal ids currently being logged: disables that card's button and
+  // (via the ref mirror) synchronously blocks double-taps.
+  const [loggingIds, setLoggingIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const loggingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!db) {
@@ -174,43 +177,51 @@ export default function FavoritesScreen() {
     [db, bumpDataVersion, showToast, t]
   );
 
+  // UX Quick Wins #6: one tap logs the favorite into today at the
+  // current time, with original portions. Purely local — no review
+  // page and no AI call, so no quota is consumed. Card body still
+  // opens the meal detail as before.
   const handleLogAgain = useCallback(
-    (meal: Meal) => {
-      hapticSelection();
-      const now = new Date();
-      const eatenAt = buildEatenAtIso(selectedDateKey, now);
-      const items: MealItemDraft[] = meal.items.map((item, idx) => ({
-        name: item.name,
-        portionLabel: item.portionLabel,
-        estimatedGrams: item.estimatedGrams,
-        quantityMultiplier: item.quantityMultiplier,
-        baseCalories: item.baseCalories,
-        baseProteinG: item.baseProteinG,
-        baseCarbsG: item.baseCarbsG,
-        baseFatG: item.baseFatG,
-        baseSugarG: item.baseSugarG,
-        baseSodiumMg: item.baseSodiumMg,
-        sortOrder: idx,
-      }));
-
-      setDraft({
-        mealTitle: meal.title,
-        mealType: suggestMealTypeForDate(now),
-        dateKey: selectedDateKey,
-        eatenAt,
-        sourceType: 'favorite_clone',
-        aiConfidence: null,
-        userNote: meal.userNote,
-        tempPhotoUri: null,
-        aiImageBase64: null,
-        aiImageMimeType: null,
-        existingPhotoRelativeUri: meal.photoLocalUri,
-        items,
-      });
-
-      router.push('/review' as never);
+    async (meal: Meal) => {
+      if (!db || loggingIdsRef.current.has(meal.id)) {
+        return;
+      }
+      loggingIdsRef.current.add(meal.id);
+      setLoggingIds(new Set(loggingIdsRef.current));
+      try {
+        await logFavoriteMeal(db, meal, {
+          copyPhoto: async (sourceRelativePath, newMealId) => {
+            const resolved = resolveThumbnailUri(sourceRelativePath);
+            return resolved
+              ? saveMealThumbnail(resolved, newMealId)
+              : null;
+          },
+        });
+        bumpDataVersion();
+        hapticSuccess();
+        showToast({
+          message: t('favorites.loggedToast'),
+          tone: 'success',
+          durationMs: 2600,
+          actionLabel: t('favorites.viewToday'),
+          onAction: () => {
+            setSelectedDateKey(getLocalDateKey());
+            router.push('/(tabs)' as never);
+          },
+        });
+      } catch {
+        hapticWarning();
+        showToast({
+          message: t('favorites.logFailedToast'),
+          tone: 'warning',
+          durationMs: 2600,
+        });
+      } finally {
+        loggingIdsRef.current.delete(meal.id);
+        setLoggingIds(new Set(loggingIdsRef.current));
+      }
     },
-    [selectedDateKey, setDraft, router]
+    [db, bumpDataVersion, setSelectedDateKey, showToast, router, t]
   );
 
   return (
@@ -258,7 +269,10 @@ export default function FavoritesScreen() {
           </View>
         </BentoEntrance>
 
+        {/* Search above stays pinned: it lives outside this ScrollView,
+            so it never scrolls away (UX Quick Wins #6). */}
         <ScrollView
+          style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -269,7 +283,7 @@ export default function FavoritesScreen() {
             </View>
           ) : favorites.length === 0 ? (
             <BentoEntrance index={1}>
-              <GlassCard radius={RADII.xxl} contentStyle={styles.emptyCard}>
+              <GlassCard variant="solid" radius={18} contentStyle={styles.emptyCard}>
                 <View
                   style={[
                     styles.emptyIconCircle,
@@ -307,7 +321,7 @@ export default function FavoritesScreen() {
             <View style={styles.list}>
               {favorites.map((meal, idx) => (
                 <BentoEntrance key={meal.id} index={1 + idx}>
-                  <GlassCard radius={18} contentStyle={styles.card}>
+                  <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
                     <Pressable
                       onPress={() => router.push(`/meal/${meal.id}` as never)}
                       style={styles.cardMainRow}
@@ -387,11 +401,21 @@ export default function FavoritesScreen() {
                     </Pressable>
 
                     <Pressable
-                      onPress={() => handleLogAgain(meal)}
+                      disabled={loggingIds.has(meal.id)}
+                      onPress={() => void handleLogAgain(meal)}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('favorites.logNow')}
+                      accessibilityState={{
+                        disabled: loggingIds.has(meal.id),
+                      }}
                       style={({ pressed }) => [
                         styles.logAgainBtnWrap,
                         {
-                          opacity: pressed ? 0.9 : 1,
+                          opacity: loggingIds.has(meal.id)
+                            ? 0.55
+                            : pressed
+                              ? 0.9
+                              : 1,
                           transform: [{ scale: pressed ? 0.97 : 1 }],
                         },
                       ]}
@@ -402,15 +426,24 @@ export default function FavoritesScreen() {
                         end={{ x: 1, y: 1 }}
                         style={styles.logAgainBtn}
                       >
-                        <Plus size={16} color={colors.textInverse} />
-                        <Text
-                          style={[
-                            styles.logAgainText,
-                            { color: colors.textInverse },
-                          ]}
-                        >
-                          {t('favorites.logAgain')}
-                        </Text>
+                        {loggingIds.has(meal.id) ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.textInverse}
+                          />
+                        ) : (
+                          <>
+                            <Plus size={16} color={colors.textInverse} />
+                            <Text
+                              style={[
+                                styles.logAgainText,
+                                { color: colors.textInverse },
+                              ]}
+                            >
+                              {t('favorites.logNow')}
+                            </Text>
+                          </>
+                        )}
                       </LinearGradient>
                     </Pressable>
                   </GlassCard>
@@ -452,6 +485,9 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     paddingVertical: 2,
+  },
+  scrollView: {
+    flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 12,
@@ -543,6 +579,7 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   logAgainBtnWrap: {
+    alignSelf: 'flex-end',
     borderRadius: RADII.pill,
     overflow: 'hidden',
   },
@@ -550,8 +587,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: SPACING.sm + 3,
+    gap: 5,
+    minWidth: 92,
+    paddingHorizontal: 16,
+    paddingVertical: SPACING.sm + 1,
     borderRadius: RADII.pill,
   },
   logAgainText: {

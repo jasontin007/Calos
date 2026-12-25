@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  AppState,
   Pressable,
   StyleSheet,
   Text,
@@ -41,9 +40,12 @@ import { MacroProgressBar } from '../../components/MacroProgressBar';
 import { MealCard } from '../../components/MealCard';
 import { WeekStrip } from '../../components/WeekStrip';
 import {
-  deleteMeal,
   getDailySummaries,
   getMealsByDate,
+  getSoftDeletedMeals,
+  purgeSoftDeletedMeals,
+  restoreMeal,
+  softDeleteMeal,
   toggleFavorite,
   type DailyNutritionSummary,
 } from '../../db/repositories/mealsRepo';
@@ -53,7 +55,17 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../services/haptics';
-import { deleteThumbnail } from '../../services/image-service';
+import { copyMealToNow } from '../../services/favorite-log';
+import {
+  deleteThumbnail,
+  resolveThumbnailUri,
+  saveMealThumbnail,
+} from '../../services/image-service';
+import {
+  UNDO_DELETE_WINDOW_MS,
+  softDeleteCutoffIso,
+  softDeleteRemainingMs,
+} from '../../services/soft-delete';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -65,7 +77,7 @@ import {
   tabularNums,
 } from '../../theme/tokens';
 
-const UNDO_DELETE_DELAY_MS = 4000;
+const UNDO_DELETE_DELAY_MS = UNDO_DELETE_WINDOW_MS;
 
 const WEEKDAY_NAMES_ZH = [
   '星期日',
@@ -143,6 +155,9 @@ export default function TodayScreen() {
   const [pendingDeleteMap, setPendingDeleteMap] = useState<
     Record<string, Meal>
   >({});
+  // Only one meal card swipe-open at a time (UX Quick Wins #3).
+  const [openMealId, setOpenMealId] = useState<string | null>(null);
+  const copyingIdsRef = useRef<Set<string>>(new Set());
 
   const pendingDeletesRef = useRef<
     Map<string, { meal: Meal; timer: ReturnType<typeof setTimeout> }>
@@ -178,40 +193,59 @@ export default function TodayScreen() {
     }, [])
   );
 
-  const flushPendingDeletes = useCallback(async () => {
-    if (!db || pendingDeletesRef.current.size === 0) {
+  // Soft-delete sweep (UX Quick Wins #3): hard-delete meals whose
+  // 5s undo window already expired — including after an app restart
+  // or a long backgrounding inside the window — and schedule the
+  // next purge for any meal still inside its window. Soft-deleted
+  // rows are hidden by every read query meanwhile, and their
+  // thumbnails are only removed here, at purge time.
+  const sweepSoftDeleted = useCallback(async () => {
+    if (!db) {
       return;
     }
-    const entries = Array.from(pendingDeletesRef.current.entries());
-    pendingDeletesRef.current.clear();
-
-    for (const [id, entry] of entries) {
-      clearTimeout(entry.timer);
-      committingDeletesRef.current.add(id);
-    }
-
-    for (const [id, entry] of entries) {
-      try {
-        await deleteMeal(db, entry.meal.id);
-        await deleteThumbnail(entry.meal.photoLocalUri);
-      } finally {
-        committingDeletesRef.current.delete(id);
+    try {
+      const purged = await purgeSoftDeletedMeals(
+        db,
+        softDeleteCutoffIso(new Date())
+      );
+      for (const ref of purged) {
+        await deleteThumbnail(ref.photoLocalUri);
+        const pending = pendingDeletesRef.current.get(ref.id);
+        if (pending) {
+          clearTimeout(pending.timer);
+          pendingDeletesRef.current.delete(ref.id);
+        }
       }
+      if (purged.length > 0) {
+        setPendingDeleteMap((prev) => {
+          const next = { ...prev };
+          for (const ref of purged) {
+            delete next[ref.id];
+          }
+          return next;
+        });
+        bumpDataVersion();
+      }
+      const remaining = await getSoftDeletedMeals(db);
+      const nextRemainingMs = remaining
+        .map((ref) => softDeleteRemainingMs(ref.deletedAt, new Date()))
+        .filter((ms) => ms > 0)
+        .sort((a, b) => a - b)[0];
+      if (nextRemainingMs !== undefined) {
+        setTimeout(() => {
+          void sweepSoftDeleted();
+        }, nextRemainingMs + 50);
+      }
+    } catch {
+      // A failed sweep retries on next focus; rows stay hidden.
     }
-    bumpDataVersion();
   }, [db, bumpDataVersion]);
 
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'background' || nextState === 'inactive') {
-        void flushPendingDeletes();
-      }
-    });
-    return () => {
-      subscription.remove();
-      void flushPendingDeletes();
-    };
-  }, [flushPendingDeletes]);
+  useFocusEffect(
+    useCallback(() => {
+      void sweepSoftDeleted();
+    }, [sweepSoftDeleted])
+  );
 
   const yesterdayKey = shiftDateKey(todayKey, -1);
 
@@ -406,18 +440,32 @@ export default function TodayScreen() {
   );
 
   const handleUndoDelete = useCallback(
-    (mealId: string) => {
+    async (mealId: string) => {
       const pending = pendingDeletesRef.current.get(mealId);
-      if (!pending) {
+      if (!db || !pending) {
         return;
       }
       clearTimeout(pending.timer);
       pendingDeletesRef.current.delete(mealId);
+
+      // The row (and thumbnail) were never removed, so clearing the
+      // soft-delete stamp restores the meal exactly as it was.
+      let restored = false;
+      try {
+        restored = await restoreMeal(db, mealId);
+      } catch {
+        restored = false;
+      }
       setPendingDeleteMap((prev) => {
         const next = { ...prev };
         delete next[mealId];
         return next;
       });
+      if (!restored) {
+        // Already purged (window expired) — nothing to bring back.
+        bumpDataVersion();
+        return;
+      }
 
       if (pending.meal.dateKey === selectedDateKey) {
         setMeals((prev) => {
@@ -437,7 +485,7 @@ export default function TodayScreen() {
         durationMs: 1800,
       });
     },
-    [selectedDateKey, showToast, t]
+    [db, bumpDataVersion, selectedDateKey, showToast, t]
   );
 
   const handleDeleteMeal = useCallback(
@@ -445,7 +493,10 @@ export default function TodayScreen() {
       if (!db || pendingDeletesRef.current.has(meal.id)) {
         return;
       }
+      setOpenMealId((prev) => (prev === meal.id ? null : prev));
 
+      // Instant UI removal; DB row is only soft-deleted until the
+      // 5s undo window expires, then purged with its thumbnail.
       setMeals((prev) => prev.filter((m) => m.id !== meal.id));
       setPendingDeleteMap((prev) => ({ ...prev, [meal.id]: meal }));
       hapticWarning();
@@ -459,8 +510,13 @@ export default function TodayScreen() {
         committingDeletesRef.current.add(meal.id);
         void (async () => {
           try {
-            await deleteMeal(db, meal.id);
-            await deleteThumbnail(meal.photoLocalUri);
+            const purged = await purgeSoftDeletedMeals(
+              db,
+              softDeleteCutoffIso(new Date())
+            );
+            for (const ref of purged) {
+              await deleteThumbnail(ref.photoLocalUri);
+            }
           } finally {
             committingDeletesRef.current.delete(meal.id);
             bumpDataVersion();
@@ -475,10 +531,87 @@ export default function TodayScreen() {
         tone: 'warning',
         actionLabel: t('common.undo'),
         durationMs: UNDO_DELETE_DELAY_MS,
-        onAction: () => handleUndoDelete(meal.id),
+        onAction: () => void handleUndoDelete(meal.id),
       });
+
+      void softDeleteMeal(db, meal.id).then(
+        (ok) => {
+          if (!ok && pendingDeletesRef.current.has(meal.id)) {
+            // Already gone (e.g. deleted elsewhere): settle as purged.
+            clearTimeout(timer);
+            pendingDeletesRef.current.delete(meal.id);
+            bumpDataVersion();
+          }
+        },
+        () => {
+          // Soft delete failed: roll the optimistic removal back.
+          if (!pendingDeletesRef.current.has(meal.id)) {
+            return;
+          }
+          clearTimeout(timer);
+          pendingDeletesRef.current.delete(meal.id);
+          setPendingDeleteMap((prev) => {
+            const next = { ...prev };
+            delete next[meal.id];
+            return next;
+          });
+          if (meal.dateKey === selectedDateKey) {
+            setMeals((prev) =>
+              prev.some((m) => m.id === meal.id)
+                ? prev
+                : [...prev, meal].sort((a, b) =>
+                    a.eatenAt.localeCompare(b.eatenAt)
+                  )
+            );
+          }
+          showToast({
+            message: t('today.deleteFailed'),
+            tone: 'warning',
+            durationMs: 2600,
+          });
+        }
+      );
     },
-    [db, bumpDataVersion, handleUndoDelete, showToast, t]
+    [db, bumpDataVersion, handleUndoDelete, selectedDateKey, showToast, t]
+  );
+
+  // Swipe copy (UX Quick Wins #3): duplicate at the current time,
+  // original portions + copied thumbnail, no AI quota.
+  const handleCopyMeal = useCallback(
+    async (meal: Meal) => {
+      if (!db || copyingIdsRef.current.has(meal.id)) {
+        return;
+      }
+      copyingIdsRef.current.add(meal.id);
+      setOpenMealId((prev) => (prev === meal.id ? null : prev));
+      try {
+        await copyMealToNow(db, meal, {
+          copyPhoto: async (sourceRelativePath, newMealId) => {
+            const resolved = resolveThumbnailUri(sourceRelativePath);
+            return resolved
+              ? saveMealThumbnail(resolved, newMealId)
+              : null;
+          },
+        });
+        bumpDataVersion();
+        hapticSuccess();
+        showToast({
+          message: t('today.mealCopied', { title: meal.title }),
+          tone: 'success',
+          durationMs: 2200,
+        });
+      } catch {
+        hapticWarning();
+        showToast({
+          message: t('today.copyFailed'),
+          tone: 'warning',
+          durationMs: 2600,
+        });
+      } finally {
+        copyingIdsRef.current.delete(meal.id);
+      }
+    },
+    [db, bumpDataVersion, showToast, t]
   );
 
   const handleSwipeDateShift = useCallback(
@@ -816,7 +949,7 @@ export default function TodayScreen() {
               triggerKey={loadedDateKey ?? selectedDateKey}
               subtleOnUpdate
             >
-              <GlassCard radius={RADII.xxl} contentStyle={styles.emptyContent}>
+              <GlassCard variant="solid" radius={18} contentStyle={styles.emptyContent}>
                 <Animated.View
                   style={[
                     styles.emptyIconCircle,
@@ -904,6 +1037,18 @@ export default function TodayScreen() {
                         void handleToggleFavorite(meal)
                       }
                       onDelete={() => handleDeleteMeal(meal)}
+                      onCopy={() => void handleCopyMeal(meal)}
+                      isSwipeOpen={openMealId === meal.id}
+                      onSwipeOpenChange={(open) =>
+                        setOpenMealId((prev) =>
+                          open ? meal.id : prev === meal.id ? null : prev
+                        )
+                      }
+                      onSwipeStart={() =>
+                        setOpenMealId((prev) =>
+                          prev === meal.id ? prev : null
+                        )
+                      }
                     />
                   </BentoEntrance>
                 ))}

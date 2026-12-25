@@ -27,7 +27,10 @@ import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { DailyCalorieSummary } from '@calos/shared';
 import { hapticSelection } from '../services/haptics';
-import { isOverCalorieTarget } from '../services/trend-charts';
+import {
+  isOverCalorieTarget,
+  targetLineLabelLayout,
+} from '../services/trend-charts';
 import { useTheme } from '../theme/ThemeProvider';
 import {
   BENTO_SPRING_CLAMPED,
@@ -226,6 +229,13 @@ export function TrendChart({
     selectedBar && isOverCalorieTarget(selectedBar.calories, targetCalories)
   );
   const animateKey = `${rangeDays}-${endDateKey}`;
+  const targetLabel = `${t('trends.targetLine')} ${targetCalories.toLocaleString()}`;
+  const targetLabelLayout = targetLineLabelLayout({
+    label: targetLabel,
+    plotLeft: paddingLeft,
+    plotWidth,
+    targetY,
+  });
 
   return (
     <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
@@ -395,15 +405,27 @@ export function TrendChart({
             strokeDasharray="5,4"
             opacity={0.9}
           />
+          {/* Backing pill keeps the label readable over any bar */}
+          <Rect
+            x={targetLabelLayout.pillX}
+            y={targetLabelLayout.pillY}
+            width={targetLabelLayout.pillWidth}
+            height={targetLabelLayout.pillHeight}
+            rx={targetLabelLayout.pillHeight / 2}
+            fill={colors.bgSurface}
+            opacity={0.88}
+            stroke={colors.borderSubtle}
+            strokeWidth={0.75}
+          />
           <SvgText
-            x={paddingLeft + plotWidth}
-            y={Math.max(13, targetY - 6)}
+            x={targetLabelLayout.textX}
+            y={targetLabelLayout.textY}
             fontSize={10.5}
             fontWeight="700"
             fill={colors.brandPrimary}
-            textAnchor="end"
+            textAnchor="start"
           >
-            {t('trends.targetLine')} {targetCalories.toLocaleString()}
+            {targetLabel}
           </SvgText>
         </Svg>
 

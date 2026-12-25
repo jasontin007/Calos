@@ -120,3 +120,70 @@ export function computeWeightMovingAverage(
     };
   });
 }
+
+export interface TargetLineLabelLayout {
+  pillX: number;
+  pillY: number;
+  pillWidth: number;
+  pillHeight: number;
+  textX: number;
+  textY: number;
+}
+
+/** Rough rendered width: CJK glyphs are full-width, ASCII ~0.58em. */
+export function estimateSvgTextWidth(text: string, fontSize: number): number {
+  let width = 0;
+  for (const ch of text) {
+    if (/[\u2e80-\u9fff\uf900-\ufaff]/.test(ch)) {
+      width += fontSize;
+    } else if (ch === ' ' || ch === ',') {
+      width += fontSize * 0.35;
+    } else {
+      width += fontSize * 0.58;
+    }
+  }
+  return width;
+}
+
+/**
+ * Layout for the dashed target-line label. Anchored to the LEFT above
+ * the line with a margin, on a backing pill, so it never sits flush
+ * against the right edge (glyph clipping) or bare on top of the
+ * rightmost (today, usually selected/tallest) bar where brand-green
+ * text over a green/pink bar reads as shifted/illegible. The pill is
+ * clamped inside the plot; if the line is too near the top the pill
+ * drops below the line instead of clipping.
+ */
+export function targetLineLabelLayout(params: {
+  label: string;
+  plotLeft: number;
+  plotWidth: number;
+  targetY: number;
+  fontSize?: number;
+}): TargetLineLabelLayout {
+  const fontSize = params.fontSize ?? 10.5;
+  const padX = 6;
+  const pillHeight = 16;
+  const margin = 2;
+  const textWidth = estimateSvgTextWidth(params.label, fontSize);
+  const pillWidth = Math.min(
+    textWidth + padX * 2,
+    Math.max(40, params.plotWidth - margin * 2)
+  );
+  const pillX = Math.min(
+    params.plotLeft + margin,
+    params.plotLeft + params.plotWidth - margin - pillWidth
+  );
+  let pillY = params.targetY - pillHeight - 3;
+  if (pillY < 2) {
+    pillY = params.targetY + 3;
+  }
+  return {
+    pillX,
+    pillY,
+    pillWidth,
+    pillHeight,
+    textX: pillX + padX,
+    textY: pillY + pillHeight / 2 + fontSize * 0.36,
+  };
+}

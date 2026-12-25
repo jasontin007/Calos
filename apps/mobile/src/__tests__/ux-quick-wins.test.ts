@@ -17,7 +17,9 @@ import {
 } from '../services/settings-status';
 import {
   computeWeightMovingAverage,
+  estimateSvgTextWidth,
   isOverCalorieTarget,
+  targetLineLabelLayout,
 } from '../services/trend-charts';
 import {
   createInMemoryTestDb,
@@ -314,5 +316,44 @@ describe('UX Quick Wins #4: weight 7-day moving average', () => {
     // Last 7 recorded days: 72+69+71+68+70+67+69 = 486 / 7.
     expect(last.sampleCount).toBe(7);
     expect(last.average).toBeCloseTo(486 / 7, 10);
+  });
+});
+
+describe('UX Quick Wins #4: target-line label layout', () => {
+  const base = { plotLeft: 4, plotWidth: 292, targetY: 60 };
+
+  it('anchors left above the line with margin, pill inside plot (zh)', () => {
+    const l = targetLineLabelLayout({ ...base, label: '目標 2,000' });
+    expect(l.pillX).toBeGreaterThan(base.plotLeft);
+    expect(l.pillX + l.pillWidth).toBeLessThan(base.plotLeft + base.plotWidth);
+    expect(l.pillY + l.pillHeight).toBeLessThan(base.targetY);
+    expect(l.textX).toBeGreaterThan(l.pillX);
+    expect(l.textY).toBeGreaterThan(l.pillY);
+    expect(l.textY).toBeLessThan(l.pillY + l.pillHeight);
+  });
+
+  it('fits the longer English label without clipping', () => {
+    const zh = targetLineLabelLayout({ ...base, label: '目標 2,000' });
+    const en = targetLineLabelLayout({ ...base, label: 'Target 2,000' });
+    expect(en.pillWidth).toBeGreaterThan(zh.pillWidth);
+    expect(en.pillX + en.pillWidth).toBeLessThanOrEqual(
+      base.plotLeft + base.plotWidth
+    );
+    expect(estimateSvgTextWidth('目標', 10.5)).toBe(21);
+  });
+
+  it('drops below the line instead of clipping at the top', () => {
+    const l = targetLineLabelLayout({ ...base, targetY: 12, label: '目標 2,000' });
+    expect(l.pillY).toBeGreaterThan(12);
+  });
+
+  it('clamps pill width on a narrow plot', () => {
+    const l = targetLineLabelLayout({
+      plotLeft: 4,
+      plotWidth: 80,
+      targetY: 60,
+      label: 'Target 12,500',
+    });
+    expect(l.pillX + l.pillWidth).toBeLessThanOrEqual(84);
   });
 });

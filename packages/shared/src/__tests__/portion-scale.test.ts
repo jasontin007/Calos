@@ -199,6 +199,75 @@ describe('portion-scale utilities', () => {
     });
   });
 
+  it('steps down below 1 and back up symmetrically (1 -> 0.5 -> 0.25 -> 0.5 -> 1)', () => {
+    // Regression: down halved (1 -> 0.5 -> 0.25) but up added a flat 0.5,
+    // so 0.25 stepped up to 0.75 instead of restoring 0.5 then 1.
+    const baseItem = {
+      baseCalories: 400,
+      baseProteinG: 20,
+      baseCarbsG: 50,
+      baseFatG: 10,
+      estimatedGrams: 200,
+    };
+    const baseQty = 1;
+
+    let current = { portionLabel: '1 份', quantityMultiplier: 1 };
+    const seen: Array<[string, number, number]> = [
+      [
+        current.portionLabel,
+        current.quantityMultiplier,
+        computeScaledItemValues({ ...baseItem, ...current }).calories,
+      ],
+    ];
+    for (const delta of [-1, -1, 1, 1] as const) {
+      current = stepPortionQuantity(
+        current.portionLabel,
+        baseQty,
+        current.quantityMultiplier,
+        delta
+      );
+      seen.push([
+        current.portionLabel,
+        current.quantityMultiplier,
+        computeScaledItemValues({ ...baseItem, ...current }).calories,
+      ]);
+    }
+
+    expect(seen).toEqual([
+      ['1 份', 1, 400],
+      ['0.5 份', 0.5, 200],
+      ['0.25 份', 0.25, 100],
+      ['0.5 份', 0.5, 200],
+      ['1 份', 1, 400],
+    ]);
+    // Base values never mutated: scaled is always base x multiplier.
+    expect(baseItem.baseCalories).toBe(400);
+
+    // Count portions step by one piece and reverse exactly, and
+    // off-ladder slider values snap to the neighbouring rung.
+    const downFrom2 = stepPortionQuantity('2捲', 3, 0.6667, -1);
+    expect(downFrom2).toEqual({
+      portionLabel: '1捲',
+      quantityMultiplier: 0.3333,
+    });
+    expect(
+      stepPortionQuantity(
+        downFrom2.portionLabel,
+        3,
+        downFrom2.quantityMultiplier,
+        1
+      )
+    ).toEqual({ portionLabel: '2捲', quantityMultiplier: 0.6667 });
+    expect(stepPortionQuantity('0.75 份', 1, 0.75, -1)).toEqual({
+      portionLabel: '0.5 份',
+      quantityMultiplier: 0.5,
+    });
+    expect(stepPortionQuantity('0.75 份', 1, 0.75, 1)).toEqual({
+      portionLabel: '1 份',
+      quantityMultiplier: 1,
+    });
+  });
+
   describe('extractPortionUnit & resolvePortionEdit', () => {
     it('extracts normalized lowercase trimmed units with or without digits', () => {
       expect(extractPortionUnit('3捲')).toBe('捲');

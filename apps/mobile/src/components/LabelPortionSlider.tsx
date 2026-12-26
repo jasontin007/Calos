@@ -2,11 +2,21 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   PanResponder,
   StyleSheet,
+  Text,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
-import { RADII } from '../theme/tokens';
+import { RADII, tabularNums } from '../theme/tokens';
+import {
+  SLIDER_THUMB_RADIUS,
+  sliderCenterX,
+  sliderRatioForValue,
+  sliderRatioFromX,
+  sliderTickLabelLeft,
+} from '../services/slider-geometry';
+
+const TICK_LABEL_WIDTH = 44;
 
 export interface LabelPortionSliderProps {
   value: number;
@@ -17,6 +27,8 @@ export interface LabelPortionSliderProps {
   accessibilityLabel?: string;
   /** Common values shown as tick marks (light magnet handled by caller). */
   snapPoints?: number[];
+  /** Text labels under tick marks, positioned by value ratio. */
+  tickLabels?: { value: number; label: string; active?: boolean }[];
 }
 
 /**
@@ -31,19 +43,20 @@ export function LabelPortionSlider({
   onChange,
   accessibilityLabel,
   snapPoints = [],
+  tickLabels = [],
 }: LabelPortionSliderProps) {
   const { colors } = useTheme();
   const [trackWidth, setTrackWidth] = useState(0);
   const trackWidthRef = useRef(0);
 
-  const ratio = max > min ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
+  const ratio = sliderRatioForValue(value, min, max);
 
   const valueFromX = (x: number): number => {
     const width = trackWidthRef.current;
     if (width <= 0) {
       return value;
     }
-    const clampedRatio = Math.min(1, Math.max(0, x / width));
+    const clampedRatio = sliderRatioFromX(x, width);
     const raw = min + clampedRatio * (max - min);
     const snapped = Math.round(raw / step) * step;
     return Math.round(Math.min(max, Math.max(min, snapped)) * 100) / 100;
@@ -74,6 +87,7 @@ export function LabelPortionSlider({
   };
 
   return (
+    <View>
     <View
       style={styles.touchArea}
       onLayout={handleLayout}
@@ -98,7 +112,7 @@ export function LabelPortionSlider({
             styles.fill,
             {
               backgroundColor: colors.brandPrimary,
-              width: trackWidth > 0 ? Math.max(0, ratio * trackWidth) : 0,
+              width: trackWidth > 0 ? sliderCenterX(ratio, trackWidth) : 0,
             },
           ]}
         />
@@ -107,7 +121,7 @@ export function LabelPortionSlider({
         snapPoints
           .filter((point) => point >= min && point <= max)
           .map((point) => {
-            const tickRatio = max > min ? (point - min) / (max - min) : 0;
+            const tickRatio = sliderRatioForValue(point, min, max);
             const active = value === point;
             return (
               <View
@@ -119,7 +133,7 @@ export function LabelPortionSlider({
                     backgroundColor: active
                       ? colors.brandPrimary
                       : colors.textSecondary,
-                    left: Math.max(0, tickRatio * trackWidth - 2),
+                    left: sliderCenterX(tickRatio, trackWidth) - 2,
                   },
                 ]}
               />
@@ -132,10 +146,50 @@ export function LabelPortionSlider({
           {
             backgroundColor: colors.brandPrimary,
             borderColor: colors.textInverse,
-            left: trackWidth > 0 ? Math.max(0, ratio * trackWidth - 11) : 0,
+            left:
+              trackWidth > 0
+                ? sliderCenterX(ratio, trackWidth) - SLIDER_THUMB_RADIUS
+                : 0,
           },
         ]}
       />
+    </View>
+    {tickLabels.length > 0 && (
+      <View style={styles.tickLabels} pointerEvents="none">
+        {tickLabels
+            .filter((item) => item.value >= min && item.value <= max)
+            .map((item) => (
+              <Text
+                key={item.value}
+                style={[
+                  styles.tickLabel,
+                  tabularNums(),
+                  {
+                    width: TICK_LABEL_WIDTH,
+                    // Before layout, approximate with %; once measured,
+                    // exact px centred on the tick (thumb-inset aware).
+                    left:
+                      trackWidth > 0
+                        ? sliderTickLabelLeft(
+                            item.value,
+                            min,
+                            max,
+                            trackWidth,
+                            TICK_LABEL_WIDTH
+                          )
+                        : (`${sliderRatioForValue(item.value, min, max) * 100}%` as const),
+                    marginLeft: trackWidth > 0 ? 0 : -TICK_LABEL_WIDTH / 2,
+                    color: item.active
+                      ? colors.brandPrimary
+                      : colors.textSecondary,
+                  },
+                ]}
+              >
+                {item.label}
+              </Text>
+            ))}
+      </View>
+    )}
     </View>
   );
 }
@@ -163,6 +217,17 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     top: 12,
     opacity: 0.55,
+  },
+  tickLabels: {
+    position: 'relative',
+    height: 16,
+  },
+  tickLabel: {
+    position: 'absolute',
+    top: 0,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   thumb: {
     position: 'absolute',

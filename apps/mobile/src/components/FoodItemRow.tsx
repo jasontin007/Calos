@@ -489,6 +489,11 @@ export function FoodItemRow({
         max={PORTION_SLIDER_MAX}
         step={PORTION_SLIDER_STEP}
         snapPoints={[...PORTION_SLIDER_SNAP_POINTS]}
+        tickLabels={PORTION_SLIDER_SNAP_POINTS.map((point) => ({
+          value: point,
+          label: formatMultiplier(point),
+          active: Math.abs(item.quantityMultiplier - point) < 0.01,
+        }))}
         accessibilityLabel={t('review.multiplier')}
         onChange={(raw) => {
           const next = snapPortionMultiplier(raw);
@@ -504,25 +509,6 @@ export function FoodItemRow({
           }
         }}
       />
-      <View style={styles.portionSliderTicks}>
-        {PORTION_SLIDER_SNAP_POINTS.map((point) => (
-          <Text
-            key={point}
-            style={[
-              styles.portionSliderTickLabel,
-              tabularNums(),
-              {
-                color:
-                  Math.abs(item.quantityMultiplier - point) < 0.01
-                    ? colors.brandPrimary
-                    : colors.textSecondary,
-              },
-            ]}
-          >
-            {formatMultiplier(point)}
-          </Text>
-        ))}
-      </View>
     </View>
   );
 
@@ -1285,15 +1271,6 @@ const styles = StyleSheet.create({
   portionSliderReadout: {
     fontSize: 13,
     fontWeight: '800',
-  },
-  portionSliderTicks: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  portionSliderTickLabel: {
-    fontSize: 11,
-    fontWeight: '600',
   },
   editGrid: {
     borderTopWidth: 1,

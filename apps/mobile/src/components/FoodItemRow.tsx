@@ -42,6 +42,16 @@ import {
   tabularNums,
 } from '../theme/tokens';
 import { GlassCard } from './GlassCard';
+import { LabelPortionSlider } from './LabelPortionSlider';
+import {
+  PORTION_SLIDER_MAX,
+  PORTION_SLIDER_MIN,
+  PORTION_SLIDER_SNAP_POINTS,
+  PORTION_SLIDER_STEP,
+  clampPortionMultiplier,
+  formatMultiplier,
+  snapPortionMultiplier,
+} from '../services/portion-slider';
 
 export interface FoodItemRowProps {
   item: MealItemDraft;
@@ -57,7 +67,6 @@ export interface FoodItemRowProps {
   onToggleExpand?: () => void;
 }
 
-const MULTIPLIERS = [0.5, 1, 1.5] as const;
 type NumericField = 'grams' | 'calories' | 'protein' | 'carbs' | 'fat';
 
 function getSafeMultiplier(mult: number): number {
@@ -315,8 +324,7 @@ export function FoodItemRow({
     );
   };
 
-  const handleSelectMultiplier = (mult: number) => {
-    hapticSelection();
+  const applyMultiplier = (mult: number) => {
     // Strictly update portionLabel & quantityMultiplier without ever mutating base_* fields
     const sourceLabel = getEffectiveNumericSourceLabel();
     const nextLabel = formatPortionForMultiplier(
@@ -455,11 +463,54 @@ export function FoodItemRow({
     parsePositivePortionNumber(qtyText) === null ||
     item.portionLabel.trim().length === 0;
 
-  const isPresetMultiplier = MULTIPLIERS.some(
-    (m) => Math.abs(item.quantityMultiplier - m) < 0.01
-  );
-
   const prefixText = prefixRef.current.trim();
+
+  const sliderMultiplier = clampPortionMultiplier(item.quantityMultiplier);
+  const portionSlider = (
+    <View style={styles.portionSliderBlock}>
+      <View style={styles.portionSliderHeader}>
+        <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+          {t('review.multiplier')}
+        </Text>
+        <Text
+          style={[
+            styles.portionSliderReadout,
+            tabularNums(),
+            { color: colors.brandPrimary },
+          ]}
+        >
+          {formatMultiplier(item.quantityMultiplier)} · {roundedScaledKcal}{' '}
+          {t('common.kcal')}
+        </Text>
+      </View>
+      <LabelPortionSlider
+        value={sliderMultiplier}
+        min={PORTION_SLIDER_MIN}
+        max={PORTION_SLIDER_MAX}
+        step={PORTION_SLIDER_STEP}
+        snapPoints={[...PORTION_SLIDER_SNAP_POINTS]}
+        tickLabels={PORTION_SLIDER_SNAP_POINTS.map((point) => ({
+          value: point,
+          label: formatMultiplier(point),
+          active: Math.abs(item.quantityMultiplier - point) < 0.01,
+        }))}
+        accessibilityLabel={t('review.multiplier')}
+        onChange={(raw) => {
+          const next = snapPortionMultiplier(raw);
+          if (Math.abs(next - item.quantityMultiplier) >= 0.001) {
+            if (
+              PORTION_SLIDER_SNAP_POINTS.some(
+                (point) => Math.abs(next - point) < 0.001
+              )
+            ) {
+              hapticSelection();
+            }
+            applyMultiplier(next);
+          }
+        }}
+      />
+    </View>
+  );
 
   const numericEditGrid = (
 
@@ -828,64 +879,6 @@ export function FoodItemRow({
                 </View>
               </View>
 
-              <View style={styles.multiplierGroup}>
-                {!isPresetMultiplier && (
-                  <View
-                    style={[
-                      styles.multChip,
-                      {
-                        backgroundColor: colors.brandPrimary,
-                        borderColor: colors.brandPrimary,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.multText,
-                        tabularNums(),
-                        { color: colors.textInverse },
-                      ]}
-                    >
-                      {formatQuantityNumber(item.quantityMultiplier)}x
-                    </Text>
-                  </View>
-                )}
-                {MULTIPLIERS.map((mult) => {
-                  const active = Math.abs(item.quantityMultiplier - mult) < 0.01;
-                  return (
-                    <Pressable
-                      key={mult}
-                      onPress={() => handleSelectMultiplier(mult)}
-                      style={({ pressed }) => [
-                        styles.multChip,
-                        {
-                          backgroundColor: active
-                            ? colors.brandPrimary
-                            : colors.glassInner,
-                          borderColor: active
-                            ? colors.brandPrimary
-                            : colors.glassBorder,
-                          transform: [{ scale: pressed ? 0.94 : 1 }],
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.multText,
-                          tabularNums(),
-                          {
-                            color: active
-                              ? colors.textInverse
-                              : colors.textSecondary,
-                          },
-                        ]}
-                      >
-                        {mult}x
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
 
               {canDelete && (
                 <Pressable
@@ -899,6 +892,7 @@ export function FoodItemRow({
                 </Pressable>
               )}
             </View>
+            {portionSlider}
             {numericEditGrid}
           </View>
         )}
@@ -1114,63 +1108,9 @@ export function FoodItemRow({
           </Text>
         </View>
 
-        <View style={styles.multiplierGroup}>
-          {!isPresetMultiplier && (
-            <View
-              style={[
-                styles.multChip,
-                {
-                  backgroundColor: colors.brandPrimary,
-                  borderColor: colors.brandPrimary,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.multText,
-                  tabularNums(),
-                  { color: colors.textInverse },
-                ]}
-              >
-                {formatQuantityNumber(item.quantityMultiplier)}x
-              </Text>
-            </View>
-          )}
-          {MULTIPLIERS.map((mult) => {
-            const active = Math.abs(item.quantityMultiplier - mult) < 0.01;
-            return (
-              <Pressable
-                key={mult}
-                onPress={() => handleSelectMultiplier(mult)}
-                style={({ pressed }) => [
-                  styles.multChip,
-                  {
-                    backgroundColor: active
-                      ? colors.brandPrimary
-                      : colors.glassInner,
-                    borderColor: active
-                      ? colors.brandPrimary
-                      : colors.glassBorder,
-                    transform: [{ scale: pressed ? 0.94 : 1 }],
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.multText,
-                    tabularNums(),
-                    {
-                      color: active ? colors.textInverse : colors.textSecondary,
-                    },
-                  ]}
-                >
-                  {mult}x
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
       </View>
+
+      {portionSlider}
 
       {expanded && numericEditGrid}
     </GlassCard>
@@ -1320,21 +1260,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  multiplierGroup: {
+  portionSliderBlock: {
+    gap: 2,
+  },
+  portionSliderHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
+    justifyContent: 'space-between',
   },
-  multChip: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-  },
-  multText: {
-    fontSize: 12,
-    fontWeight: '700',
+  portionSliderReadout: {
+    fontSize: 13,
+    fontWeight: '800',
   },
   editGrid: {
     borderTopWidth: 1,

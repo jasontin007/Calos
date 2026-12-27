@@ -165,6 +165,8 @@ function mapSourceBadgeKey(sourceType: MealSourceType): string {
       return 'review.textAiBadge';
     case 'favorite_clone':
       return 'review.cloneBadge';
+    case 'frequent_clone':
+      return 'review.frequentCloneBadge';
     case 'manual':
       return 'review.manualBadge';
   }

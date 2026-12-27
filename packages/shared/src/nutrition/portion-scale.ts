@@ -133,18 +133,33 @@ export function stepPortionQuantity(
           ? currentMultiplier
           : 1);
 
+  // Step along one reversible ladder (… 0.25, 0.5, 1, 2, 3, 4 …) so
+  // + and − are exact inverses: 1 → 0.5 → 0.25 → 0.5 → 1, and count
+  // portions still step by one piece (3捲 → 2捲 → 1捲 → 0.5捲).
+  // The old rules halved below 1 on the way down but added a flat 0.5
+  // on the way up, so 0.25 stepped up to 0.75 instead of back to 0.5.
+  // Off-ladder values (e.g. from the slider) snap to the next rung.
   let nextQty: number;
   if (delta === 1) {
-    nextQty = parsed.value < 1 ? parsed.value + 0.5 : parsed.value + 1;
-  } else {
-    if (parsed.value > 1.5) {
-      nextQty = parsed.value - 1;
-    } else if (parsed.value > 0.5) {
-      nextQty = parsed.value - 0.5;
-    } else if (parsed.value > 0.25) {
+    if (parsed.value < 0.25) {
       nextQty = 0.25;
+    } else if (parsed.value < 0.5) {
+      nextQty = 0.5;
+    } else if (parsed.value < 1) {
+      nextQty = 1;
     } else {
+      nextQty = Math.floor(parsed.value) + 1;
+    }
+  } else {
+    if (parsed.value <= 0.25) {
+      // Floor: preserve values already at/below 0.25.
       nextQty = parsed.value;
+    } else if (parsed.value <= 0.5) {
+      nextQty = 0.25;
+    } else if (parsed.value <= 1) {
+      nextQty = 0.5;
+    } else {
+      nextQty = Math.ceil(parsed.value) - 1;
     }
   }
 

@@ -466,7 +466,7 @@
   },
   "consent": {
     "title": "用 AI 分析呢餐？",
-    "bodyWithProvider": "Calos 會將你提交嘅壓縮相片、餐點文字或 AI 微調資料（微調會送出現有餐點明細、指令、語言，如有草稿／舊相亦會重傳）經 Calos 伺服器轉交 {{provider}} 估算熱量同營養。隨機裝置 ID 只送往 Calos 後端作每日配額計算（每裝置每日上限 10 次，唔會轉交 AI 供應商）。請勿上傳人臉、證件或其他敏感個人資料。你可以隨時喺設定撤回同意或改用手動記餐。",
+    "bodyWithProvider": "Calos 會將你提交嘅壓縮相片、餐點文字或 AI 微調資料（微調會送出現有餐點明細、指令、語言，如有草稿／舊相亦會重傳）經 Calos 伺服器轉交 {{provider}} 估算熱量同營養。同意後，隨機裝置 ID 同 IP 會送往 Calos 後端並由 Upstash Redis 處理作每日 AI 分析配額（每裝置每日 10 次）及 IP 限流；同意後查詢剩餘配額亦會將裝置 ID 同 IP 交由 Upstash 處理並計入 IP 限流，但唔扣每日 AI 分析次數，兩者均唔會轉交 AI 供應商。請勿上傳人臉、證件或其他敏感個人資料。你可以隨時喺設定撤回同意或改用手動記餐。",
     "bodyUnknownProvider": "此版本尚未完成實際後端網址、第三方 AI 供應商及帳戶私隱／零保留條款核實，因此維持停用真實 AI 傳送。你仍可免費手動記餐，所有手動紀錄只存於本機。",
     "agreeAndAnalyze": "同意並分析",
     "manualEntry": "手動記餐",
@@ -474,11 +474,11 @@
     "hideDetails": "收起資料處理詳情",
     "detailsTitle": "資料處理詳情",
     "detailPurpose": "用途：估算你主動提交嘅餐點相片、營養標籤或文字嘅熱量與營養（僅作參考，非醫療建議）。",
-    "detailData": "傳送資料與隨機 ID：壓縮相片（最長邊 1024px）、你輸入嘅食物文字／備註及語言設定會交予 AI；隨機裝置 ID 只送至 Calos 後端作每裝置每日 10 次共用配額計算（不轉交 AI 供應商）。不會上傳身高體重、年齡、目標、收藏或完整紀錄。",
+    "detailData": "傳送資料與隨機 ID：壓縮相片（最長邊 1024px）、你輸入嘅食物文字／備註及語言設定會交予 AI；同意後，隨機裝置 ID 與用戶端 IP 會送至 Calos 後端（Google Cloud Run）並寫入／查詢 Upstash Redis 作每日 AI 分析配額（每裝置每日 10 次／全體每日 50 次）及 IP 限流（每分鐘 15 次）。同意後查詢剩餘配額亦會將裝置 ID 與 IP 交由 Upstash Redis 讀取並計入 IP 限流，但不會扣減每日 AI 分析次數（裝置 ID 與 IP 絕不轉交 AI 供應商）。不會上傳身高體重、年齡、目標、收藏或完整紀錄。",
     "detailRefineData": "AI 微調會傳送：現有餐點明細、修改指令、語言設定，以及喺確認頁或餐點詳情頁可能重傳草稿相片或已儲存餐相（送出前會於微調欄上方明示）。",
-    "detailProviderKnown": "接收機構：Calos 分析伺服器（不儲存相片或餐點，只計每日配額）→ {{provider}}（已鎖定零保留、停用資料收集及禁止未批准回退；自助路由不鎖定單一地區）。",
+    "detailProviderKnown": "接收機構：Calos 分析伺服器（Google Cloud Run asia-east1，不儲存相片或餐點）分別對接兩路：(1) 配額與限流使用 Upstash Redis（只收隨機裝置 ID、IP 與計數鍵，不收餐點內容，不會轉交 AI 供應商；配額鍵 25 小時／IP 鍵 120 秒自動過期，仍受 Upstash 自身營運日誌條款約束）；(2) AI 推理只將餐點資料轉交 {{provider}}（已鎖定零保留、停用資料收集及禁止未批准回退；自助路由不鎖定單一地區）。",
     "detailProviderUnknown": "接收機構：尚未完成後端／供應商核實（目前停用真實 AI 傳送，更改伺服器網址亦會即時失效）。",
-    "detailRetentionVerified": "保存、訓練與安全例外：已核實停用內容日誌並要求零保留／不用於模型訓練；惟 OpenRouter 對所有推理請求（含 ZDR）均執行即時 CSAM／違法內容安全掃描，被標記內容可作人工審查及法定通報保存，此強制安全例外不可豁免。一般處理後無常規內容可供逐筆刪除。",
+    "detailRetentionVerified": "保存、訓練與安全例外：已核實 OpenRouter 預設工作區停用輸入／輸出日誌、1% 折扣／公開提示詞及容許訓練供應商，並開啟 ZDR（本路由嚴格鎖定 DeepInfra／Parasail）；惟按 OpenRouter 公布政策，包含 ZDR 嘅請求亦在 CSAM 篩查範圍內，疑似內容可保留供人工覆核、法定通報（如 NCMEC）及保存，此例外不可豁免。基於上述 CSAM 篩查例外、請求中繼資料及 Upstash 鍵值／營運日誌，Calos 不承諾跨所有層級絕對零保留；常規推理內容無逐筆資料可供刪除。",
     "detailUnverifiedTerms": "未核實條款說明：供應商帳戶日誌、零保留與訓練開關尚未核實完成，本版本不作未證實承諾並停用真實 AI 傳送，待核實並公開正式私隱政策後才啟用。",
     "detailLocalManual": "本機保存、刪除與撤回：餐點及縮圖僅存於你嘅裝置；單餐刪除有 5 秒復原，之後永久移除，移除 App 會清除本機資料。你可隨時喺「設定 → AI 私隱與同意」撤回同意，撤回或更改伺服器網址後即時停止所有新傳送（含分析、微調、重試及配額查詢）；手動記餐永遠免費。",
     "withdrawTitle": "AI 私隱與同意",
@@ -497,7 +497,11 @@
     "settingsQuotaCardOffHint": "手動免費・未傳送裝置 ID",
     "settingsQuotaCardGlobalFull": "全體額滿",
     "settingsQuotaHint": "每裝置每日 10 次（影相／標籤／文字／微調共用）・手動免費",
-    "mismatchError": "後端 AI 供應商或私隱披露版本已變更，已停止傳送並需重新確認同意。"
+    "mismatchError": "後端 AI 供應商或私隱披露版本已變更，已停止傳送並需重新確認同意。",
+    "privacyPolicyRowLabel": "公開私隱政策",
+    "privacyPolicyLink": "查看完整公開私隱政策",
+    "privacyPolicyOpenFailed": "無法開啟私隱政策網頁，請稍後再試或直接於瀏覽器開啟。",
+    "contactEmailLabel": "私隱聯絡電郵：{{email}}"
   },
   "notifications": {
     "breakfastTitle": "早安！記得記錄早餐",

@@ -28,7 +28,7 @@ GLOBAL_DAILY_QUOTA=50
 # Keep false until OpenRouter account toggles (Private Input/Output Logging OFF,
 # OpenRouter Use of Inputs/Outputs OFF, training providers OFF, ZDR only ON) are verified.
 AI_ACCOUNT_TERMS_VERIFIED=false
-AI_DISCLOSURE_VERSION=2026-12-29-v2
+AI_DISCLOSURE_VERSION=2026-12-30-v3
 
 # Trusted proxy header mode: none | cloud_run | cloudflare (default: none — never trust spoofable IP headers)
 TRUSTED_PROXY_MODE=none

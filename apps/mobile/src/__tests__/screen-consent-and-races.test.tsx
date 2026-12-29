@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CURRENT_AI_DISCLOSURE_VERSION,
+  PUBLIC_PRIVACY_POLICY_URL,
   type UserProfile,
 } from '@calos/shared';
 
@@ -24,6 +25,10 @@ vi.mock('zustand', async () => {
   return { ...actual, create };
 });
 
+const { alertSpy, linkingOpenUrlSpy } = vi.hoisted(() => ({
+  alertSpy: vi.fn(),
+  linkingOpenUrlSpy: vi.fn(async (_url: string) => {}),
+}));
 const routerPushSpy = vi.fn();
 const routerBackSpy = vi.fn();
 const routerReplaceSpy = vi.fn();
@@ -64,6 +69,7 @@ const capturedModalProps: Array<{
 }> = [];
 
 const capturedPressables: Array<{
+  role?: string;
   label?: string;
   textContent: string;
   disabled?: boolean;
@@ -87,7 +93,14 @@ function extractText(node: React.ReactNode): string {
 vi.mock('react-native', () => {
   const createPrimitive = (tag: string, name: string) => {
     return function MockRnPrimitive(props: Record<string, unknown>) {
-      const { children, style, disabled, accessibilityLabel, onPress } = props;
+      const {
+        children,
+        style,
+        disabled,
+        accessibilityRole,
+        accessibilityLabel,
+        onPress,
+      } = props;
       const resolvedStyle =
         typeof style === 'function'
           ? (style as (s: { pressed: boolean }) => unknown)({ pressed: false })
@@ -101,6 +114,7 @@ vi.mock('react-native', () => {
           : (children as React.ReactNode);
       if (name === 'Pressable') {
         capturedPressables.push({
+          role: accessibilityRole ? String(accessibilityRole) : undefined,
           label: accessibilityLabel ? String(accessibilityLabel) : undefined,
           textContent: extractText(resolvedChildren).trim(),
           disabled: Boolean(disabled),
@@ -138,7 +152,8 @@ vi.mock('react-native', () => {
           ? Object.assign({}, ...style.filter(Boolean))
           : (style ?? {}),
     },
-    Alert: { alert: vi.fn() },
+    Alert: { alert: alertSpy },
+    Linking: { openURL: linkingOpenUrlSpy },
     useColorScheme: () => 'light',
     View: createPrimitive('div', 'View'),
     Text: createPrimitive('span', 'Text'),
@@ -292,7 +307,7 @@ vi.mock('lucide-react-native', () => {
   const names = [
     'AlertCircle', 'AlertTriangle', 'ArrowLeft', 'Ban', 'Bell', 'Calendar',
     'Camera', 'CameraOff', 'Check', 'ChevronDown', 'ChevronLeft', 'ChevronRight',
-    'ChevronUp', 'Clock', 'Database', 'Globe', 'Heart', 'Image', 'Info', 'Minus',
+    'ChevronUp', 'Clock', 'Database', 'ExternalLink', 'Globe', 'Heart', 'Image', 'Info', 'Minus',
     'Pencil', 'PenLine', 'PieChart', 'Plus', 'RefreshCw', 'RotateCcw', 'Ruler',
     'Scale', 'ShieldAlert', 'ShieldCheck', 'Sparkles', 'Target', 'Trash2',
     'WifiOff', 'Wrench', 'X', 'Zap', 'ZapOff',
@@ -516,6 +531,9 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
     routerPushSpy.mockReset();
     routerBackSpy.mockReset();
     routerReplaceSpy.mockReset();
+    alertSpy.mockReset();
+    linkingOpenUrlSpy.mockReset();
+    linkingOpenUrlSpy.mockResolvedValue(undefined);
 
     handle = createInMemoryTestDb();
     await runMigrations(handle.client);
@@ -1835,5 +1853,70 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
     } finally {
       raw.close();
     }
+  });
+
+  it('SettingsScreen exposes public privacy policy link even without AI consent, makes zero fetch calls, and alerts cleanly on open failure', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    useAppStore.getState().initialize({
+      db: handle.client,
+      profile: TEST_PROFILE,
+      deviceId: '11111111-1111-4111-8111-111111111111',
+      apiBaseUrlOverride: BACKEND_A,
+      aiPrivacyConfig: resolveAiPrivacyConfig({
+        EXPO_PUBLIC_AI_VERIFIED_BACKEND_URL: BACKEND_A,
+        EXPO_PUBLIC_AI_PROVIDER_ROUTE: 'openrouter_qwen3_vl_235b',
+        EXPO_PUBLIC_AI_DISCLOSURE_VERSION: CURRENT_AI_DISCLOSURE_VERSION,
+        EXPO_PUBLIC_AI_ACCOUNT_TERMS_VERIFIED: 'false',
+      }),
+      aiConsent: null,
+    });
+
+    capturedPressables.length = 0;
+    renderToStaticMarkup(
+      <ThemeProvider themeMode="light">
+        <SettingsScreen />
+      </ThemeProvider>
+    );
+    runCapturedFocusEffects();
+
+    const policyRow = capturedPressables.find(
+      (p) => p.label === 'consent.privacyPolicyRowLabel'
+    );
+    expect(policyRow?.role).toBe('link');
+    expect(policyRow?.onPress).toBeTypeOf('function');
+
+    const aiConsentRow = capturedPressables.find(
+      (p) =>
+        p.role === 'button' && p.textContent.includes('consent.settingsRowLabel')
+    );
+    expect(aiConsentRow).toBeDefined();
+    expect(aiConsentRow?.label).toBeUndefined();
+    expect(aiConsentRow?.textContent).toContain('consent.statusProviderUnknown');
+
+    policyRow!.onPress!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(linkingOpenUrlSpy).toHaveBeenCalledWith(PUBLIC_PRIVACY_POLICY_URL);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    linkingOpenUrlSpy.mockRejectedValueOnce(new Error('No browser available'));
+    policyRow!.onPress!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(alertSpy).toHaveBeenCalledWith(
+      'consent.privacyPolicyLink',
+      'consent.privacyPolicyOpenFailed'
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    useAppStore.setState({ profile: null });
+    expect(
+      renderToStaticMarkup(
+        <ThemeProvider themeMode="light">
+          <SettingsScreen />
+        </ThemeProvider>
+      )
+    ).toBe('');
   });
 });

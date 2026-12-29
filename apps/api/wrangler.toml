@@ -25,7 +25,7 @@ GLOBAL_DAILY_QUOTA = "50"
 # 2) QUOTA_REDIS_REST_URL and QUOTA_REDIS_REST_TOKEN (shared atomic Redis store; file/KV/memory rejected)
 # 3) AI_ACCOUNT_TERMS_VERIFIED = "true" (after verifying OpenRouter account ZDR/logging/training toggles)
 AI_ACCOUNT_TERMS_VERIFIED = "false"
-AI_DISCLOSURE_VERSION = "2026-12-29-v2"
+AI_DISCLOSURE_VERSION = "2026-12-30-v3"
 TRUSTED_PROXY_MODE = "cloudflare"
 IP_BURST_LIMIT = "15"
 MOCK_AI = "false"

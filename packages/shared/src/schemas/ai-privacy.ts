@@ -6,7 +6,12 @@ export const AI_DISCLOSURE_VERSION_HEADER = 'X-Calos-AI-Disclosure-Version';
  * fields, recipients, retention/safety terms, or refine photo disclosure bumps
  * this version so previously stored consent is invalidated automatically.
  */
-export const CURRENT_AI_DISCLOSURE_VERSION = '2026-12-29-v2';
+export const CURRENT_AI_DISCLOSURE_VERSION = '2026-12-30-v3';
+
+export const PUBLIC_PRIVACY_POLICY_URL =
+  'https://jasontin007.github.io/Calos/privacy/';
+
+export const PRIVACY_CONTACT_EMAIL = 'jasonfan0311@gmail.com';
 
 export const OPENROUTER_DISCLOSED_MODEL = 'qwen/qwen3-vl-235b-a22b-instruct';
 

@@ -466,7 +466,7 @@
   },
   "consent": {
     "title": "Analyze this meal with AI?",
-    "bodyWithProvider": "Calos will send your submitted compressed photo, meal text, or AI refine data (current meal items, instruction, language, and draft/saved photo when attached) through our backend to {{provider}} to estimate calories and nutrients. Your random device ID is sent ONLY to the Calos backend to count the shared 10/day per-device quota (never forwarded to the AI provider). Do not upload faces, IDs, or sensitive personal data. You can withdraw consent anytime in Settings or log manually for free.",
+    "bodyWithProvider": "Calos will send your submitted compressed photo, meal text, or AI refine data (current meal items, instruction, language, and draft/saved photo when attached) through our backend to {{provider}} to estimate calories and nutrients. After consent, your random device ID and IP are sent to the Calos backend and processed by Upstash Redis for daily AI analysis quotas (10/device/day) and IP rate limiting; post-consent quota checks also send your device ID and IP to Upstash and count toward IP rate limiting, without deducting from your daily AI analysis quota, and neither is ever forwarded to the AI provider. Do not upload faces, IDs, or sensitive personal data. You can withdraw consent anytime in Settings or log manually for free.",
     "bodyUnknownProvider": "The verified backend URL, third-party AI provider route, or provider account privacy/zero-retention settings have not been verified for this build yet, so real AI transmission stays disabled. Manual logging remains free and local on your device.",
     "agreeAndAnalyze": "Agree & Analyze",
     "manualEntry": "Log Manually",
@@ -474,11 +474,11 @@
     "hideDetails": "Hide Data Handling Details",
     "detailsTitle": "Data Handling Details",
     "detailPurpose": "Purpose: Estimate calories and nutrients from the food photo, nutrition label, or meal text you choose to submit (reference only, not medical advice).",
-    "detailData": "Data sent & random device ID: Compressed photo (max 1024px), meal text/note, and language go to the AI provider. Your random device ID goes ONLY to the Calos backend to enforce the shared 10/device/day quota (never sent to AI providers). Height, weight, age, goals, favorites, and meal history are never uploaded.",
+    "detailData": "Data sent & random device ID: Compressed photo (max 1024px), meal text/note, and language go to the AI provider. After consent, your random device ID and client IP go to the Calos backend (Google Cloud Run) and Upstash Redis for daily AI analysis quota (10/device/day, 50/day global test cap) and IP burst limits (15/min). Post-consent quota checks also send your device ID and IP to Upstash Redis and count toward IP rate limiting, without deducting from your daily AI analysis quota; device ID and IP are never sent to AI providers. Height, weight, age, goals, favorites, and meal history are never uploaded.",
     "detailRefineData": "AI refine sends: Current meal breakdown, your refine instruction, language, and may re-send the draft photo (Review) or saved meal photo (Meal Details) — shown clearly above the refine box before sending.",
-    "detailProviderKnown": "Recipients: Calos analysis backend (stores no photos or meals, counts daily quota only) → {{provider}} (pinned to zero data retention, data collection denied, no unapproved fallbacks; self-serve routing is not region-locked).",
+    "detailProviderKnown": "Recipients: Calos analysis backend (Google Cloud Run asia-east1, stores no photos or meals) connects to two separate paths: (1) Upstash Redis for quota and IP rate limiting (random device ID, IP, and counters only; never meal content; never forwarded to AI providers; 25h quota key / 120s IP key TTL, subject to Upstash operational log retention); (2) {{provider}} for AI inference using meal data only (pinned to zero data retention, data collection denied, no unapproved fallbacks; self-serve routing is not region-locked).",
     "detailProviderUnknown": "Recipients: Backend/provider verification pending (real AI disabled; changing the backend URL immediately invalidates prior consent).",
-    "detailRetentionVerified": "Retention, training & safety exception: Account content logging is disabled and zero-retention / no-training routing is enforced, EXCEPT OpenRouter's mandatory real-time CSAM/illegal-content safety scanning where flagged inputs may be retained for human review and legally required reporting (e.g., NCMEC). Outside that exception, routine requests are not stored for per-record deletion.",
+    "detailRetentionVerified": "Retention, training & safety exception: OpenRouter default-workspace content logging, 1% discount/public prompts, and training providers are verified OFF with ZDR enabled (route pinned to DeepInfra/Parasail). Under OpenRouter's published policy, requests including ZDR fall within scope of CSAM screening, where suspected content may be retained for human review, legally required reporting (e.g., NCMEC), and preservation; this exception cannot be waived. Because of this CSAM screening exception, request metadata, and Upstash key/operational logs, Calos does not promise absolute zero retention across all layers. Routine AI payloads are not stored for per-record deletion.",
     "detailUnverifiedTerms": "Unverified terms notice: Provider account logging, zero-retention, and training switches have not been verified yet. No unverified promises are made here, and real AI transmission stays disabled until verified and published in the final privacy policy.",
     "detailLocalManual": "Local storage, deletion & withdrawal: Meals and thumbnails stay on your device (single-meal deletion has a 5-second undo then permanent removal; uninstalling removes local data). Withdraw anytime under Settings → AI Privacy & Consent to stop all new transmissions (analysis, refine, retries, and quota checks); manual logging is always free.",
     "withdrawTitle": "AI Privacy & Consent",
@@ -497,7 +497,11 @@
     "settingsQuotaCardOffHint": "Manual free · no ID sent",
     "settingsQuotaCardGlobalFull": "Global cap hit",
     "settingsQuotaHint": "10/device/day (shared across AI modes) · manual free",
-    "mismatchError": "The backend AI provider or privacy disclosure version changed. Transmission was stopped; please review and confirm consent again."
+    "mismatchError": "The backend AI provider or privacy disclosure version changed. Transmission was stopped; please review and confirm consent again.",
+    "privacyPolicyRowLabel": "Privacy Policy",
+    "privacyPolicyLink": "View Full Privacy Policy",
+    "privacyPolicyOpenFailed": "Could not open the Privacy Policy webpage. Please try again in your browser.",
+    "contactEmailLabel": "Privacy contact: {{email}}"
   },
   "notifications": {
     "breakfastTitle": "Good morning! Log your breakfast",

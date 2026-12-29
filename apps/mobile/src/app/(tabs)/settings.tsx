@@ -27,6 +27,7 @@ import {
   Bell,
   ChevronRight,
   Database,
+  ExternalLink,
   Globe,
   Info,
   PieChart,
@@ -39,6 +40,7 @@ import {
   X,
 } from 'lucide-react-native';
 import {
+  PRIVACY_CONTACT_EMAIL,
   calculateNutritionTargets,
   cmToFtIn,
   ftInToCm,
@@ -69,6 +71,7 @@ import {
   getProviderDisplayName,
   isQuotaExhaustedActive,
 } from '../../services/ai-consent';
+import { openPublicPrivacyPolicy } from '../../services/privacy-links';
 import {
   exportJsonBackup,
   exportMealsCsv,
@@ -112,14 +115,23 @@ type SettingsSheetKey =
   | 'disclaimer'
   | null;
 
-interface SettingRowItem {
-  key: Exclude<SettingsSheetKey, null> | 'macroRatio';
-  sheet: Exclude<SettingsSheetKey, null>;
+type SettingRowItem = {
   icon: React.ReactNode;
   tint: string;
   label: string;
   value: string;
-}
+} & (
+  | {
+      key: Exclude<SettingsSheetKey, null> | 'macroRatio';
+      sheet: Exclude<SettingsSheetKey, null>;
+      onPress?: undefined;
+    }
+  | {
+      key: 'privacyPolicy';
+      sheet?: undefined;
+      onPress: () => void;
+    }
+);
 
 export default function SettingsScreen() {
   const { t } = useTranslation();
@@ -781,6 +793,16 @@ export default function SettingsScreen() {
           })
     : null;
 
+  const handleOpenPrivacyPolicy = async () => {
+    const opened = await openPublicPrivacyPolicy();
+    if (!opened) {
+      Alert.alert(
+        t('consent.privacyPolicyLink'),
+        t('consent.privacyPolicyOpenFailed')
+      );
+    }
+  };
+
   const groups: Array<{ title: string; rows: SettingRowItem[] }> = [
     {
       title: t('settings.groupNutrition'),
@@ -877,6 +899,16 @@ export default function SettingsScreen() {
               : isAiAvailableForCurrentBackend
                 ? t('consent.statusNotGranted')
                 : t('consent.statusProviderUnknown'),
+        },
+        {
+          key: 'privacyPolicy',
+          icon: <ExternalLink size={17} color="#0EA5E9" />,
+          tint: 'rgba(14, 165, 233, 0.14)',
+          label: t('consent.privacyPolicyRowLabel'),
+          value: t('settings.statusView'),
+          onPress: () => {
+            void handleOpenPrivacyPolicy();
+          },
         },
         {
           key: 'dev',
@@ -1915,6 +1947,35 @@ export default function SettingsScreen() {
             <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
               • {t('consent.detailLocalManual')}
             </Text>
+            <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
+              • {t('consent.contactEmailLabel', { email: PRIVACY_CONTACT_EMAIL })}
+            </Text>
+
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={t('consent.privacyPolicyLink')}
+              style={[
+                styles.outlineBtn,
+                {
+                  borderColor: colors.glassBorder,
+                  backgroundColor: colors.glassInner,
+                  flexDirection: 'row',
+                  gap: 6,
+                  marginTop: SPACING.xs,
+                },
+              ]}
+              onPress={() => {
+                hapticLight();
+                void handleOpenPrivacyPolicy();
+              }}
+            >
+              <Text
+                style={[styles.outlineBtnText, { color: colors.brandPrimary }]}
+              >
+                {t('consent.privacyPolicyLink')}
+              </Text>
+              <ExternalLink size={15} color={colors.brandPrimary} />
+            </Pressable>
 
             {(hasValidAiConsent || aiConsentRevokePendingSave) && (
               <Pressable
@@ -2419,10 +2480,15 @@ export default function SettingsScreen() {
                   {group.rows.map((row, rowIdx) => (
                     <Pressable
                       key={row.key}
-                      accessibilityRole="button"
+                      accessibilityRole={row.onPress ? 'link' : 'button'}
+                      accessibilityLabel={row.onPress ? row.label : undefined}
                       onPress={() => {
                         hapticSelection();
-                        setActiveSheet(row.sheet);
+                        if (row.onPress) {
+                          row.onPress();
+                        } else {
+                          setActiveSheet(row.sheet);
+                        }
                       }}
                       style={({ pressed }) => [
                         styles.settingRow,
@@ -2462,11 +2528,19 @@ export default function SettingsScreen() {
                       >
                         {row.value}
                       </Text>
-                      <ChevronRight
-                        size={17}
-                        color={colors.textSecondary}
-                        style={styles.rowChevron}
-                      />
+                      {row.onPress ? (
+                        <ExternalLink
+                          size={16}
+                          color={colors.textSecondary}
+                          style={styles.rowChevron}
+                        />
+                      ) : (
+                        <ChevronRight
+                          size={17}
+                          color={colors.textSecondary}
+                          style={styles.rowChevron}
+                        />
+                      )}
                     </Pressable>
                   ))}
                 </GlassCard>

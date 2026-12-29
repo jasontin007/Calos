@@ -8,7 +8,11 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app"
+        "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app",
+        "EXPO_PUBLIC_AI_VERIFIED_BACKEND_URL": "https://calos-api-148075603139.asia-east1.run.app",
+        "EXPO_PUBLIC_AI_PROVIDER_ROUTE": "openrouter_qwen3_vl_235b",
+        "EXPO_PUBLIC_AI_DISCLOSURE_VERSION": "2026-12-30-v3",
+        "EXPO_PUBLIC_AI_ACCOUNT_TERMS_VERIFIED": "true"
       }
     },
     "preview": {
@@ -17,7 +21,11 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app"
+        "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app",
+        "EXPO_PUBLIC_AI_VERIFIED_BACKEND_URL": "https://calos-api-148075603139.asia-east1.run.app",
+        "EXPO_PUBLIC_AI_PROVIDER_ROUTE": "openrouter_qwen3_vl_235b",
+        "EXPO_PUBLIC_AI_DISCLOSURE_VERSION": "2026-12-30-v3",
+        "EXPO_PUBLIC_AI_ACCOUNT_TERMS_VERIFIED": "true"
       }
     },
     "production": {
@@ -25,7 +33,11 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app"
+        "EXPO_PUBLIC_API_BASE_URL": "https://calos-api-148075603139.asia-east1.run.app",
+        "EXPO_PUBLIC_AI_VERIFIED_BACKEND_URL": "https://calos-api-148075603139.asia-east1.run.app",
+        "EXPO_PUBLIC_AI_PROVIDER_ROUTE": "openrouter_qwen3_vl_235b",
+        "EXPO_PUBLIC_AI_DISCLOSURE_VERSION": "2026-12-30-v3",
+        "EXPO_PUBLIC_AI_ACCOUNT_TERMS_VERIFIED": "true"
       },
       "autoIncrement": true
     }

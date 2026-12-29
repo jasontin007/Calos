@@ -10,6 +10,8 @@ import {
   MAX_DEVICE_DAILY_QUOTA,
   OPENROUTER_DISCLOSED_MODEL,
   OPENROUTER_PINNED_PROVIDER_ROUTING,
+  PRIVACY_CONTACT_EMAIL,
+  PUBLIC_PRIVACY_POLICY_URL,
   QuotaResponseSchema,
 } from '@calos/shared';
 import { createApp } from '../app.js';
@@ -1361,6 +1363,14 @@ describe('Existing quota hardening invariants (shared 4 modes, multi-device glob
       path.join(repoRoot, 'docs/PRIVACY_POLICY_DRAFT.md'),
       'utf8'
     );
+    const privacyHtml = await fs.readFile(
+      path.join(repoRoot, 'docs/privacy/index.html'),
+      'utf8'
+    );
+    const docsIndexHtml = await fs.readFile(
+      path.join(repoRoot, 'docs/index.html'),
+      'utf8'
+    );
 
     expect(wranglerToml).toContain(
       `AI_DISCLOSURE_VERSION = "${CURRENT_AI_DISCLOSURE_VERSION}"`
@@ -1374,6 +1384,24 @@ describe('Existing quota hardening invariants (shared 4 modes, multi-device glob
     expect(privacyDraft).toContain(
       `Disclosure version: \`${CURRENT_AI_DISCLOSURE_VERSION}\``
     );
+
+    for (const doc of [privacyDraft, privacyHtml]) {
+      expect(doc).toContain(CURRENT_AI_DISCLOSURE_VERSION);
+      expect(doc).toContain(PUBLIC_PRIVACY_POLICY_URL);
+      expect(doc).toContain(PRIVACY_CONTACT_EMAIL);
+      expect(doc).toContain('Upstash');
+      expect(doc).toContain('OpenRouter');
+      expect(doc).toContain('DeepInfra');
+      expect(doc).toContain('Parasail');
+      expect(doc).toContain(OPENROUTER_DISCLOSED_MODEL);
+      expect(doc).toContain('CSAM');
+      expect(doc).not.toContain('illegal-content');
+      expect(doc).not.toContain('illegal content');
+      expect(doc).not.toContain('違法內容');
+      expect(doc).not.toContain('TODO');
+      expect(doc).not.toContain('Verification status notice');
+    }
+    expect(docsIndexHtml).toContain('./privacy/');
   });
 });
 

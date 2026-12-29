@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
@@ -240,5 +241,75 @@ describe('Expo Metro production Babel transform (iOS & Android)', () => {
         compiled.isAiPrivacyConfigVerifiedForBackend(cfg, FAKE_VERIFIED_URL)
       ).toBe(false);
     });
+  }
+});
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readEasProfileEnv(
+  easJson: unknown,
+  profileName: 'development' | 'preview' | 'production'
+): Record<string, string> {
+  if (!isPlainRecord(easJson) || !isPlainRecord(easJson.build)) {
+    throw new Error('eas.json missing build object');
+  }
+  const profile = easJson.build[profileName];
+  if (!isPlainRecord(profile) || !isPlainRecord(profile.env)) {
+    throw new Error(`eas.json build.${profileName} missing env object`);
+  }
+  const result: Record<string, string> = {};
+  for (const [key, val] of Object.entries(profile.env)) {
+    if (typeof val !== 'string') {
+      throw new Error(`eas.json build.${profileName}.env.${key} must be a string`);
+    }
+    result[key] = val;
+  }
+  return result;
+}
+
+describe('EAS build profiles (apps/mobile/eas.json) production Babel verification', () => {
+  const EXPECTED_CLOUD_RUN_URL = 'https://calos-api-148075603139.asia-east1.run.app';
+  const UNVERIFIED_BACKEND_URL = 'https://unverified-backend.example.test';
+  const easJson: unknown = JSON.parse(
+    readFileSync(path.join(MOBILE_ROOT, 'eas.json'), 'utf8')
+  );
+
+  for (const profileName of ['development', 'preview', 'production'] as const) {
+    for (const platform of ['ios', 'android'] as const) {
+      it(`[${profileName}/${platform}] inlines verified Cloud Run AI config and stays fail-closed for other URLs`, () => {
+        const profileEnv = readEasProfileEnv(easJson, profileName);
+        expect(profileEnv).toEqual({
+          EXPO_PUBLIC_API_BASE_URL: EXPECTED_CLOUD_RUN_URL,
+          EXPO_PUBLIC_AI_VERIFIED_BACKEND_URL: EXPECTED_CLOUD_RUN_URL,
+          EXPO_PUBLIC_AI_PROVIDER_ROUTE: 'openrouter_qwen3_vl_235b',
+          EXPO_PUBLIC_AI_DISCLOSURE_VERSION: CURRENT_AI_DISCLOSURE_VERSION,
+          EXPO_PUBLIC_AI_ACCOUNT_TERMS_VERIFIED: 'true',
+        });
+
+        setBuildEnv(profileEnv);
+        const consentCode = transformWithExpoProd(AI_CONSENT_FILE, platform);
+        const storeCode = transformWithExpoProd(APP_STORE_FILE, platform);
+
+        expect(consentCode).not.toContain('env.EXPO_PUBLIC_');
+        expect(consentCode).not.toContain('process.env.EXPO_PUBLIC_');
+        expect(storeCode).toContain(EXPECTED_CLOUD_RUN_URL);
+        expect(storeCode).not.toContain('process.env.EXPO_PUBLIC_API_BASE_URL');
+
+        const compiled = executeCompiledAiConsentWithEmptyRuntimeEnv(consentCode);
+        const buildCfg = compiled.resolveAiPrivacyConfig();
+        expect(buildCfg.verifiedBackendUrl).toBe(EXPECTED_CLOUD_RUN_URL);
+        expect(buildCfg.providerRouteId).toBe('openrouter_qwen3_vl_235b');
+        expect(buildCfg.disclosureVersion).toBe(CURRENT_AI_DISCLOSURE_VERSION);
+        expect(buildCfg.accountTermsVerified).toBe(true);
+        expect(
+          compiled.isAiPrivacyConfigVerifiedForBackend(buildCfg, EXPECTED_CLOUD_RUN_URL)
+        ).toBe(true);
+        expect(
+          compiled.isAiPrivacyConfigVerifiedForBackend(buildCfg, UNVERIFIED_BACKEND_URL)
+        ).toBe(false);
+      });
+    }
   }
 });

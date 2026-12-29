@@ -6,6 +6,8 @@ import {
   AI_CONSENT_ROUTE_HEADER,
   AI_DISCLOSURE_VERSION_HEADER,
   CURRENT_AI_DISCLOSURE_VERSION,
+  PRIVACY_CONTACT_EMAIL,
+  PUBLIC_PRIVACY_POLICY_URL,
   type FoodAnalysisResponse,
   type UserProfile,
 } from '@calos/shared';
@@ -27,6 +29,11 @@ vi.mock('zustand', async () => {
 
   return { ...actual, create };
 });
+
+const { alertSpy, linkingOpenUrlSpy } = vi.hoisted(() => ({
+  alertSpy: vi.fn(),
+  linkingOpenUrlSpy: vi.fn(async (_url: string) => {}),
+}));
 
 const capturedPressables: Array<{
   label?: string;
@@ -82,6 +89,8 @@ vi.mock('react-native', () => {
           ? Object.assign({}, ...style.filter(Boolean))
           : (style ?? {}),
     },
+    Alert: { alert: alertSpy },
+    Linking: { openURL: linkingOpenUrlSpy },
     useColorScheme: () => 'light',
     View: createPrimitive('div', 'View'),
     Text: createPrimitive('span', 'Text'),
@@ -137,6 +146,7 @@ vi.mock('lucide-react-native', () => {
     ChevronDown: icon('ChevronDown'),
     ChevronUp: icon('ChevronUp'),
     Clock: icon('Clock'),
+    ExternalLink: icon('ExternalLink'),
     PenLine: icon('PenLine'),
     RefreshCw: icon('RefreshCw'),
     ShieldAlert: icon('ShieldAlert'),
@@ -267,6 +277,9 @@ describe('Blockers ② & ③: Verified consent binding, arbitrary provider rejec
 
   beforeEach(async () => {
     capturedPressables.length = 0;
+    linkingOpenUrlSpy.mockReset();
+    linkingOpenUrlSpy.mockResolvedValue(undefined);
+    alertSpy.mockReset();
     handle = createInMemoryTestDb();
     await runMigrations(handle.client);
   });
@@ -517,7 +530,11 @@ describe('Blockers ② & ③: Verified consent binding, arbitrary provider rejec
       readFileSync(new URL('../i18n/en.json', import.meta.url), 'utf8')
     ) as { consent: Record<string, string>; review: Record<string, string> };
 
+    expect(zh.consent.bodyWithProvider).toContain('唔扣每日 AI 分析次數');
     expect(zh.consent.detailData).toContain('不轉交 AI 供應商');
+    expect(zh.consent.detailData).toContain('Upstash Redis');
+    expect(zh.consent.detailData).toContain('不會扣減每日 AI 分析次數');
+    expect(zh.consent.detailProviderKnown).not.toContain('→ {{provider}}');
     expect(zh.consent.detailRefineData).toContain('現有餐點明細');
     expect(zh.consent.detailRefineData).toContain('草稿相片');
     expect(zh.consent.detailRetentionVerified).toContain('CSAM');
@@ -525,7 +542,15 @@ describe('Blockers ② & ③: Verified consent binding, arbitrary provider rejec
     expect(zh.review.refinePhotoAttachNotice).toContain('草稿相片');
     expect(zh.review.refineSavedPhotoAttachNotice).toContain('已儲存嘅相片');
 
+    expect(en.consent.bodyWithProvider).toContain(
+      'without deducting from your daily AI analysis quota'
+    );
     expect(en.consent.detailData).toContain('never sent to AI providers');
+    expect(en.consent.detailData).toContain('Upstash Redis');
+    expect(en.consent.detailData).toContain(
+      'without deducting from your daily AI analysis quota'
+    );
+    expect(en.consent.detailProviderKnown).not.toContain('→ {{provider}}');
     expect(en.consent.detailRefineData).toContain('draft photo');
     expect(en.consent.detailRefineData).toContain('saved meal photo');
     expect(en.consent.detailRetentionVerified).toContain('CSAM');
@@ -537,13 +562,67 @@ describe('Blockers ② & ③: Verified consent binding, arbitrary provider rejec
       new URL('../../../../docs/PRIVACY_POLICY_DRAFT.md', import.meta.url),
       'utf8'
     );
-    expect(policyDraft).toContain('OpenRouter');
-    expect(policyDraft).toContain('DeepInfra');
-    expect(policyDraft).toContain('Parasail');
-    expect(policyDraft).toContain('qwen/qwen3-vl-235b-a22b-instruct');
-    expect(policyDraft).toContain('CSAM');
-    expect(policyDraft).toContain('TODO');
-    expect(policyDraft).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    const policyHtml = readFileSync(
+      new URL('../../../../docs/privacy/index.html', import.meta.url),
+      'utf8'
+    );
+    for (const text of [
+      zh.consent.detailRetentionVerified,
+      en.consent.detailRetentionVerified,
+      policyDraft,
+      policyHtml,
+    ]) {
+      expect(text).toContain('CSAM');
+      expect(text).not.toContain('illegal-content');
+      expect(text).not.toContain('illegal content');
+      expect(text).not.toContain('違法內容');
+      expect(text).not.toContain('real-time CSAM');
+      expect(text).not.toContain('即時 CSAM');
+    }
+    for (const doc of [policyDraft, policyHtml]) {
+      expect(doc).toContain(CURRENT_AI_DISCLOSURE_VERSION);
+      expect(doc).toContain(PUBLIC_PRIVACY_POLICY_URL);
+      expect(doc).toContain(PRIVACY_CONTACT_EMAIL);
+      expect(doc).toContain('Upstash');
+      expect(doc).toContain('OpenRouter');
+      expect(doc).toContain('DeepInfra');
+      expect(doc).toContain('Parasail');
+      expect(doc).toContain('qwen/qwen3-vl-235b-a22b-instruct');
+      expect(doc).toContain('CSAM');
+      expect(doc).not.toContain('TODO');
+      expect(doc).not.toContain('Verification status notice');
+      expect(doc).not.toContain('example.com');
+    }
+  });
+
+  it('opens public privacy policy URL from AiConsentModal and alerts cleanly on open failure', async () => {
+    const verifiedLabel = getProviderDisplayName(VERIFIED_CONFIG_A, 'zh-TW');
+    renderToStaticMarkup(
+      <ThemeProvider themeMode="light">
+        <AiConsentModal
+          visible
+          providerName={verifiedLabel}
+          isVerifiedConfig
+          onAgree={() => {}}
+          onManual={() => {}}
+        />
+      </ThemeProvider>
+    );
+
+    const policyBtn = capturedPressables.find((p) => p.label === 'consent.privacyPolicyLink');
+    expect(policyBtn?.onPress).toBeTypeOf('function');
+    policyBtn!.onPress!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(linkingOpenUrlSpy).toHaveBeenCalledWith(PUBLIC_PRIVACY_POLICY_URL);
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    linkingOpenUrlSpy.mockRejectedValueOnce(new Error('No browser available'));
+    policyBtn!.onPress!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(alertSpy).toHaveBeenCalledWith(
+      'consent.privacyPolicyLink',
+      'consent.privacyPolicyOpenFailed'
+    );
   });
 
   it('renders AiConsentModal with single-flight double-tap protection and disables Agree when unverified', async () => {

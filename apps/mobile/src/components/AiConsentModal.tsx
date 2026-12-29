@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -13,14 +14,17 @@ import { useTranslation } from 'react-i18next';
 import {
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react-native';
 import {
+  PRIVACY_CONTACT_EMAIL,
   isAppDisclosedAiProviderRouteId,
   type VerifiedAiProviderRouteId,
 } from '@calos/shared';
 import { hapticLight, hapticMedium, hapticSelection } from '../services/haptics';
+import { openPublicPrivacyPolicy } from '../services/privacy-links';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADII, SPACING } from '../theme/tokens';
 import { GlassCard } from './GlassCard';
@@ -109,6 +113,17 @@ export function AiConsentModal({
       onDismiss();
     } else {
       onManual();
+    }
+  };
+
+  const handleOpenPrivacyPolicy = async () => {
+    hapticLight();
+    const opened = await openPublicPrivacyPolicy();
+    if (!opened) {
+      Alert.alert(
+        t('consent.privacyPolicyLink'),
+        t('consent.privacyPolicyOpenFailed')
+      );
     }
   };
 
@@ -207,6 +222,9 @@ export function AiConsentModal({
                   </Text>
                   <Text style={[styles.detailItem, { color: colors.textSecondary }]}>
                     • {t('consent.detailLocalManual')}
+                  </Text>
+                  <Text style={[styles.detailItem, { color: colors.textSecondary }]}>
+                    • {t('consent.contactEmailLabel', { email: PRIVACY_CONTACT_EMAIL })}
                   </Text>
                 </View>
               )}
@@ -315,6 +333,25 @@ export function AiConsentModal({
                   ) : (
                     <ChevronDown size={15} color={colors.brandPrimary} />
                   )}
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={t('consent.privacyPolicyLink')}
+                  onPress={() => {
+                    void handleOpenPrivacyPolicy();
+                  }}
+                  style={({ pressed }) => [
+                    styles.tertiaryBtn,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Text
+                    style={[styles.tertiaryBtnText, { color: colors.brandPrimary }]}
+                  >
+                    {t('consent.privacyPolicyLink')}
+                  </Text>
+                  <ExternalLink size={14} color={colors.brandPrimary} />
                 </Pressable>
               </View>
             </ScrollView>

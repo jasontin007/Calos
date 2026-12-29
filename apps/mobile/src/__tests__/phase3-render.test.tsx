@@ -275,6 +275,7 @@ vi.mock('lucide-react-native', () => {
     ChevronLeft: createIcon('ChevronLeft'),
     ChevronRight: createIcon('ChevronRight'),
     Database: createIcon('Database'),
+    ExternalLink: createIcon('ExternalLink'),
     Flame: createIcon('Flame'),
     Globe: createIcon('Globe'),
     Heart: createIcon('Heart'),

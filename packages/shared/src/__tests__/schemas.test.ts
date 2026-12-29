@@ -10,6 +10,8 @@ import {
   FoodAnalysisResponseSchema,
   HealthResponseSchema,
   MealSchema,
+  PRIVACY_CONTACT_EMAIL,
+  PUBLIC_PRIVACY_POLICY_URL,
   QuotaResponseSchema,
   ReminderSettingSchema,
   UpdateMealInputSchema,
@@ -332,5 +334,17 @@ describe('Zod schemas and contracts', () => {
         expect(meta.disclosureVersion).toBeNull();
       }
     }
+  });
+
+  it('publishes valid disclosure version, public HTTPS privacy policy URL, and contact email constants', () => {
+    expect(CURRENT_AI_DISCLOSURE_VERSION).toBe('2026-12-30-v3');
+
+    const parsedUrl = new URL(PUBLIC_PRIVACY_POLICY_URL);
+    expect(parsedUrl.protocol).toBe('https:');
+    expect(parsedUrl.hostname).toBe('jasontin007.github.io');
+    expect(parsedUrl.pathname).toBe('/Calos/privacy/');
+
+    expect(PRIVACY_CONTACT_EMAIL).toBe('jasonfan0311@gmail.com');
+    expect(PRIVACY_CONTACT_EMAIL).toMatch(/^[^\s@]+@[^\s@]+\.[^\s@]+$/);
   });
 });

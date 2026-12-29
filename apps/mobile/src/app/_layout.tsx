@@ -22,6 +22,7 @@ import {
   getOrCreateDeviceId,
   getProfile,
 } from '../db/repositories/profileRepo';
+import { loadAiConsent } from '../services/ai-consent';
 import { useAppStore } from '../store/useAppStore';
 import { ThemeProvider, useTheme } from '../theme/ThemeProvider';
 import { LIGHT_COLORS, RADII, SPACING } from '../theme/tokens';
@@ -82,17 +83,20 @@ export default function RootLayout() {
     try {
       const db = await openExpoDb();
       await runMigrations(db);
-      const [loadedProfile, deviceId, apiBaseUrlOverride] = await Promise.all([
-        getProfile(db),
-        getOrCreateDeviceId(db),
-        getAppMeta(db, 'api_base_url'),
-      ]);
+      const [loadedProfile, deviceId, apiBaseUrlOverride, aiConsent] =
+        await Promise.all([
+          getProfile(db),
+          getOrCreateDeviceId(db),
+          getAppMeta(db, 'api_base_url'),
+          loadAiConsent(db),
+        ]);
       await setAppLocale(loadedProfile.locale);
       initialize({
         db,
         profile: loadedProfile,
         deviceId,
         apiBaseUrlOverride,
+        aiConsent,
       });
     } catch (error) {
       const message =

@@ -7,6 +7,7 @@ import {
   Ban,
   CameraOff,
   Clock,
+  PenLine,
   RefreshCw,
   WifiOff,
 } from 'lucide-react-native';
@@ -23,6 +24,8 @@ export type StatusBannerKind =
   | 'offline'
   | 'timeout'
   | 'quota_exceeded'
+  | 'global_quota_exceeded'
+  | 'consent_mismatch'
   | 'rate_limited'
   | 'payload_too_large'
   | 'server_error';
@@ -31,6 +34,9 @@ export interface StatusBannerProps {
   kind: StatusBannerKind;
   detail?: string | null;
   onRetry?: () => void;
+  canRetry?: boolean;
+  onManualFallback?: () => void;
+  manualLabel?: string;
   onDismiss?: () => void;
 }
 
@@ -38,10 +44,20 @@ export function StatusBanner({
   kind,
   detail,
   onRetry,
+  canRetry = true,
+  onManualFallback,
+  manualLabel,
   onDismiss,
 }: StatusBannerProps) {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
+
+  const isQuotaError =
+    kind === 'quota_exceeded' ||
+    kind === 'global_quota_exceeded' ||
+    kind === 'consent_mismatch';
+  // Never show an ineffective retry button once quota is exhausted or consent mismatched.
+  const showRetry = Boolean(onRetry) && canRetry && !isQuotaError;
 
   const isWarning =
     kind === 'unclear' || kind === 'label_unclear' || kind === 'rate_limited';
@@ -80,6 +96,14 @@ export function StatusBanner({
       break;
     case 'quota_exceeded':
       messageKey = 'capture.errors.quotaExceeded';
+      IconComponent = Ban;
+      break;
+    case 'global_quota_exceeded':
+      messageKey = 'capture.errors.globalQuotaExceeded';
+      IconComponent = Ban;
+      break;
+    case 'consent_mismatch':
+      messageKey = 'consent.mismatchError';
       IconComponent = Ban;
       break;
     case 'rate_limited':
@@ -121,9 +145,32 @@ export function StatusBanner({
           </View>
         </View>
 
-        {(onRetry || onDismiss) && (
+        {(onManualFallback || showRetry || onDismiss) && (
           <View style={styles.actionsRow}>
-            {onRetry && (
+            {onManualFallback && (
+              <Pressable
+                onPress={() => {
+                  hapticLight();
+                  onManualFallback();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={manualLabel ?? t('capture.manualFallback')}
+                style={({ pressed }) => [
+                  styles.retryBtn,
+                  {
+                    backgroundColor: colors.brandPrimary,
+                    opacity: pressed ? 0.85 : 1,
+                    transform: [{ scale: pressed ? 0.96 : 1 }],
+                  },
+                ]}
+              >
+                <PenLine size={14} color={colors.textInverse} />
+                <Text style={[styles.retryText, { color: colors.textInverse }]}>
+                  {manualLabel ?? t('capture.manualFallback')}
+                </Text>
+              </Pressable>
+            )}
+            {showRetry && onRetry && (
               <Pressable
                 onPress={() => {
                   hapticLight();

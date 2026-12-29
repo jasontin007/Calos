@@ -22,7 +22,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import {
   launchImageLibraryAsync,
@@ -44,6 +44,7 @@ import type {
   LabelAnalysisResponse,
   MealItemDraft,
 } from '@calos/shared';
+import { AiConsentModal } from '../components/AiConsentModal';
 import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../components/BentoEntrance';
@@ -53,7 +54,16 @@ import {
   ApiClientError,
   analyzePhoto,
   analyzeText,
+  extractQuotaErrorScope,
 } from '../services/api-client';
+import {
+  getProviderDisplayName,
+  isAnyQuotaExhausted,
+} from '../services/ai-consent';
+import {
+  buildManualFallbackDraft,
+  InFlightRequestGuard,
+} from '../services/capture-manual';
 import {
   buildLabelItemDraft,
   defaultLabelPortionValue,
@@ -70,9 +80,9 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import {
   buildEatenAtIso,
-  suggestMealTypeForDate,
   useReviewDraftStore,
 } from '../store/useReviewDraftStore';
+import { useToastStore } from '../store/useToastStore';
 import { useTheme } from '../theme/ThemeProvider';
 import { BENTO_SPRING_SNAPPY, RADII, SPACING } from '../theme/tokens';
 
@@ -87,7 +97,11 @@ function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
     case 'TIMEOUT':
       return 'timeout';
     case 'QUOTA_EXCEEDED':
-      return 'quota_exceeded';
+      return extractQuotaErrorScope(error) === 'global'
+        ? 'global_quota_exceeded'
+        : 'quota_exceeded';
+    case 'CONSENT_MISMATCH':
+      return 'consent_mismatch';
     case 'RATE_LIMITED':
       return 'rate_limited';
     case 'PAYLOAD_TOO_LARGE':
@@ -138,11 +152,32 @@ export default function CaptureScreen() {
   const profile = useAppStore((s) => s.profile);
   const deviceId = useAppStore((s) => s.deviceId);
   const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const aiPrivacyConfig = useAppStore((s) => s.aiPrivacyConfig);
+  const hasValidAiConsent = useAppStore((s) => s.hasValidAiConsent);
+  const isAiAvailableForCurrentBackend = useAppStore(
+    (s) => s.isAiAvailableForCurrentBackend
+  );
+  const grantAiConsent = useAppStore((s) => s.grantAiConsent);
+  const revokeAiConsent = useAppStore((s) => s.revokeAiConsent);
+  const deviceQuotaExhaustedResetAt = useAppStore(
+    (s) => s.deviceQuotaExhaustedResetAt
+  );
+  const globalQuotaExhaustedResetAt = useAppStore(
+    (s) => s.globalQuotaExhaustedResetAt
+  );
+  const markDeviceQuotaExhausted = useAppStore(
+    (s) => s.markDeviceQuotaExhausted
+  );
+  const markGlobalQuotaExhausted = useAppStore(
+    (s) => s.markGlobalQuotaExhausted
+  );
   const selectedDateKey = useAppStore((s) => s.selectedDateKey);
   const setDraft = useReviewDraftStore((s) => s.setDraft);
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
+  const requestGuardRef = useRef(new InFlightRequestGuard());
+  const manualNavLockRef = useRef(false);
 
   const [mode, setMode] = useState<CaptureMode>('photo');
   const [flash, setFlash] = useState<'off' | 'on'>('off');
@@ -153,10 +188,42 @@ export default function CaptureScreen() {
   const [segmentPillWidth, setSegmentPillWidth] = useState(0);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [consentModalVisible, setConsentModalVisible] = useState(false);
+  const [consentSubmitting, setConsentSubmitting] = useState(false);
   const [bannerError, setBannerError] = useState<{
     kind: StatusBannerKind;
     detail?: string | null;
   } | null>(null);
+
+  const quotaExhausted = isAnyQuotaExhausted(
+    deviceQuotaExhaustedResetAt,
+    globalQuotaExhaustedResetAt
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      manualNavLockRef.current = false;
+      return () => {
+        requestGuardRef.current.cancel();
+        setConsentSubmitting(false);
+        setIsAnalyzing(false);
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    return () => {
+      requestGuardRef.current.cancel();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasValidAiConsent) {
+      requestGuardRef.current.cancel();
+      setConsentSubmitting(false);
+      setIsAnalyzing(false);
+    }
+  }, [hasValidAiConsent, apiBaseUrl]);
 
   const segmentXSv = useSharedValue(0);
   const shutterScaleSv = useSharedValue(1);
@@ -214,6 +281,10 @@ export default function CaptureScreen() {
 
   const handleClose = useCallback(() => {
     hapticSelection();
+    requestGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setIsAnalyzing(false);
+    setConsentModalVisible(false);
     router.back();
   }, [router]);
 
@@ -266,36 +337,29 @@ export default function CaptureScreen() {
   }, [isAnalyzing]);
 
   const handleManualFallback = useCallback(() => {
+    if (manualNavLockRef.current) {
+      return;
+    }
+    manualNavLockRef.current = true;
     hapticSelection();
-    const now = new Date();
-    const eatenAt = buildEatenAtIso(selectedDateKey, now);
-    setDraft({
-      mealTitle: '',
-      mealType: suggestMealTypeForDate(now),
-      dateKey: selectedDateKey,
-      eatenAt,
-      sourceType: 'manual',
-      aiConfidence: null,
-      userNote: note.trim() || null,
-      tempPhotoUri: null,
-      aiImageBase64: null,
-      aiImageMimeType: null,
-      items: [
-        {
-          name: locale === 'zh-TW' ? '自訂餐點' : 'Custom Meal',
-          portionLabel: locale === 'zh-TW' ? '1 份' : '1 serving',
-          estimatedGrams: 200,
-          quantityMultiplier: 1,
-          baseCalories: 0,
-          baseProteinG: 0,
-          baseCarbsG: 0,
-          baseFatG: 0,
-          sortOrder: 0,
-        },
-      ],
-    });
+    // Invalidate any pending consent write or slow in-flight AI request so a
+    // delayed write or late response cannot start/overwrite the manual draft.
+    requestGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setIsAnalyzing(false);
+    setConsentModalVisible(false);
+
+    setDraft(
+      buildManualFallbackDraft({
+        mode,
+        photoNote: note,
+        textInput,
+        selectedDateKey,
+        locale,
+      })
+    );
     router.push('/review' as never);
-  }, [selectedDateKey, setDraft, note, locale, router]);
+  }, [mode, note, textInput, selectedDateKey, setDraft, locale, router]);
 
   const navigateToReviewWithAnalysis = useCallback(
     (
@@ -384,157 +448,364 @@ export default function CaptureScreen() {
     [selectedDateKey, setDraft, router, locale]
   );
 
-  const handleAnalyze = useCallback(async () => {
-    if (!deviceId || isAnalyzing) {
-      return;
-    }
-
-    setBannerError(null);
-
-    if (mode === 'photo') {
-      if (!capturedUri) {
+  const executeAnalyze = useCallback(
+    async (existingPendingSeq?: number) => {
+      const latest = useAppStore.getState();
+      const latestQuotaExhausted = isAnyQuotaExhausted(
+        latest.deviceQuotaExhaustedResetAt,
+        latest.globalQuotaExhaustedResetAt
+      );
+      if (
+        !latest.deviceId ||
+        isAnalyzing ||
+        latestQuotaExhausted ||
+        !latest.hasValidAiConsent
+      ) {
         return;
       }
-      setIsAnalyzing(true);
-      let preparedTempUri: string | null = null;
-      try {
-        const prepared = await prepareAiUploadImage(capturedUri);
-        preparedTempUri = prepared.tempUri;
 
-        const trimmedNote = note.trim();
-        const payload = {
-          imageBase64: prepared.base64,
-          mimeType: prepared.mimeType,
-          note: trimmedNote.length > 0 ? trimmedNote : undefined,
-          locale,
-        };
+      setBannerError(null);
 
-        // Unified photo analysis: backend auto-detects a nutrition
-        // label and returns the label branch, otherwise food estimate.
-        const response = await analyzePhoto({ apiBaseUrl, deviceId }, payload);
+      if (mode === 'photo') {
+        if (!capturedUri) {
+          return;
+        }
+        const started = requestGuardRef.current.begin(existingPendingSeq);
+        if (!started) {
+          return;
+        }
+        const { seq, signal } = started;
+        setIsAnalyzing(true);
+        let preparedTempUri: string | null = null;
+        try {
+          const prepared = await prepareAiUploadImage(capturedUri);
+          preparedTempUri = prepared.tempUri;
 
-        if (response.resultType === 'label') {
-          if (response.status === 'unclear') {
+          const liveBeforeFetch = useAppStore.getState();
+          if (
+            !requestGuardRef.current.isCurrent(seq) ||
+            !liveBeforeFetch.hasValidAiConsent ||
+            isAnyQuotaExhausted(
+              liveBeforeFetch.deviceQuotaExhaustedResetAt,
+              liveBeforeFetch.globalQuotaExhaustedResetAt
+            )
+          ) {
             await cleanupTempImage(preparedTempUri);
-            // No invented numbers: prompt a retake or text entry instead.
-            setBannerError({
-              kind: 'label_unclear',
-              detail: response.notes ?? null,
+            return;
+          }
+
+          const trimmedNote = note.trim();
+          const payload = {
+            imageBase64: prepared.base64,
+            mimeType: prepared.mimeType,
+            note: trimmedNote.length > 0 ? trimmedNote : undefined,
+            locale,
+          };
+
+          const response = await analyzePhoto(
+            {
+              apiBaseUrl: liveBeforeFetch.apiBaseUrl,
+              deviceId: liveBeforeFetch.deviceId!,
+              aiConsentGranted: liveBeforeFetch.hasValidAiConsent,
+              aiProviderRouteId: liveBeforeFetch.aiPrivacyConfig.providerRouteId,
+              aiDisclosureVersion:
+                liveBeforeFetch.aiPrivacyConfig.disclosureVersion,
+              signal,
+            },
+            payload
+          );
+
+          if (
+            !requestGuardRef.current.isCurrent(seq) ||
+            !useAppStore.getState().hasValidAiConsent
+          ) {
+            await cleanupTempImage(preparedTempUri);
+            return;
+          }
+
+          if (response.resultType === 'label') {
+            if (response.status === 'unclear') {
+              await cleanupTempImage(preparedTempUri);
+              setBannerError({
+                kind: 'label_unclear',
+                detail: response.notes ?? null,
+              });
+              return;
+            }
+            navigateToReviewWithLabel(response, {
+              tempPhotoUri: prepared.tempUri,
+              aiImageBase64: prepared.base64,
+              aiImageMimeType: prepared.mimeType,
+              userNote: trimmedNote.length > 0 ? trimmedNote : null,
             });
             return;
           }
-          navigateToReviewWithLabel(response, {
+
+          if (response.status === 'not_food') {
+            await cleanupTempImage(preparedTempUri);
+            setBannerError({ kind: 'not_food', detail: response.notes ?? null });
+            return;
+          }
+          if (response.status === 'unclear') {
+            await cleanupTempImage(preparedTempUri);
+            setBannerError({ kind: 'unclear', detail: response.notes ?? null });
+            return;
+          }
+
+          navigateToReviewWithAnalysis(response, {
             tempPhotoUri: prepared.tempUri,
             aiImageBase64: prepared.base64,
             aiImageMimeType: prepared.mimeType,
             userNote: trimmedNote.length > 0 ? trimmedNote : null,
           });
+        } catch (error) {
+          if (preparedTempUri) {
+            await cleanupTempImage(preparedTempUri);
+          }
+          if (!requestGuardRef.current.isCurrent(seq)) {
+            return;
+          }
+          if (error instanceof ApiClientError) {
+            if (error.code === 'CONSENT_REQUIRED') {
+              setConsentModalVisible(true);
+              return;
+            }
+            if (error.code === 'CONSENT_MISMATCH') {
+              void revokeAiConsent();
+              setBannerError({ kind: 'consent_mismatch', detail: null });
+              return;
+            }
+            if (error.code === 'QUOTA_EXCEEDED') {
+              if (extractQuotaErrorScope(error) === 'global') {
+                markGlobalQuotaExhausted(error.resetAt);
+              } else {
+                markDeviceQuotaExhausted(error.resetAt);
+              }
+            }
+            const detail = error.resetAt
+              ? t('settings.quotaResetAt', { resetAt: error.resetAt })
+              : null;
+            setBannerError({
+              kind: mapApiErrorToBannerKind(error),
+              detail,
+            });
+          } else {
+            setBannerError({ kind: 'server_error' });
+          }
+        } finally {
+          if (requestGuardRef.current.isCurrent(seq)) {
+            requestGuardRef.current.finish(seq);
+            setIsAnalyzing(false);
+          }
+        }
+        return;
+      }
+
+      // Text AI mode
+      const trimmedText = textInput.trim();
+      if (!trimmedText) {
+        return;
+      }
+
+      const started = requestGuardRef.current.begin(existingPendingSeq);
+      if (!started) {
+        return;
+      }
+      const { seq, signal } = started;
+      setIsAnalyzing(true);
+      try {
+        const liveBeforeFetch = useAppStore.getState();
+        if (
+          !liveBeforeFetch.hasValidAiConsent ||
+          isAnyQuotaExhausted(
+            liveBeforeFetch.deviceQuotaExhaustedResetAt,
+            liveBeforeFetch.globalQuotaExhaustedResetAt
+          )
+        ) {
+          return;
+        }
+
+        const response = await analyzeText(
+          {
+            apiBaseUrl: liveBeforeFetch.apiBaseUrl,
+            deviceId: liveBeforeFetch.deviceId!,
+            aiConsentGranted: liveBeforeFetch.hasValidAiConsent,
+            aiProviderRouteId: liveBeforeFetch.aiPrivacyConfig.providerRouteId,
+            aiDisclosureVersion:
+              liveBeforeFetch.aiPrivacyConfig.disclosureVersion,
+            signal,
+          },
+          {
+            text: trimmedText,
+            locale,
+          }
+        );
+
+        if (
+          !requestGuardRef.current.isCurrent(seq) ||
+          !useAppStore.getState().hasValidAiConsent
+        ) {
           return;
         }
 
         if (response.status === 'not_food') {
-          await cleanupTempImage(preparedTempUri);
           setBannerError({ kind: 'not_food', detail: response.notes ?? null });
           return;
         }
         if (response.status === 'unclear') {
-          await cleanupTempImage(preparedTempUri);
           setBannerError({ kind: 'unclear', detail: response.notes ?? null });
           return;
         }
 
         navigateToReviewWithAnalysis(response, {
-          tempPhotoUri: prepared.tempUri,
-          aiImageBase64: prepared.base64,
-          aiImageMimeType: prepared.mimeType,
-          userNote: trimmedNote.length > 0 ? trimmedNote : null,
+          tempPhotoUri: null,
+          aiImageBase64: null,
+          aiImageMimeType: null,
+          userNote: trimmedText,
         });
       } catch (error) {
-        if (preparedTempUri) {
-          await cleanupTempImage(preparedTempUri);
+        if (!requestGuardRef.current.isCurrent(seq)) {
+          return;
         }
         if (error instanceof ApiClientError) {
+          if (error.code === 'CONSENT_REQUIRED') {
+            setConsentModalVisible(true);
+            return;
+          }
+          if (error.code === 'CONSENT_MISMATCH') {
+            void revokeAiConsent();
+            setBannerError({ kind: 'consent_mismatch', detail: null });
+            return;
+          }
+          if (error.code === 'QUOTA_EXCEEDED') {
+            if (extractQuotaErrorScope(error) === 'global') {
+              markGlobalQuotaExhausted(error.resetAt);
+            } else {
+              markDeviceQuotaExhausted(error.resetAt);
+            }
+          }
           const detail = error.resetAt
             ? t('settings.quotaResetAt', { resetAt: error.resetAt })
-            : null;
+            : error.code === 'TIMEOUT' || error.code === 'OFFLINE'
+              ? t('capture.errors.textPreservedHint')
+              : null;
           setBannerError({
             kind: mapApiErrorToBannerKind(error),
             detail,
           });
         } else {
-          setBannerError({ kind: 'server_error' });
+          setBannerError({
+            kind: 'server_error',
+            detail: t('capture.errors.textPreservedHint'),
+          });
         }
       } finally {
-        setIsAnalyzing(false);
-      }
-      return;
-    }
-
-    // Text AI mode
-    const trimmedText = textInput.trim();
-    if (!trimmedText) {
-      return;
-    }
-
-    setIsAnalyzing(true);
-    try {
-      const response = await analyzeText(
-        { apiBaseUrl, deviceId },
-        {
-          text: trimmedText,
-          locale,
+        if (requestGuardRef.current.isCurrent(seq)) {
+          requestGuardRef.current.finish(seq);
+          setIsAnalyzing(false);
         }
-      );
+      }
+    },
+    [
+      isAnalyzing,
+      mode,
+      capturedUri,
+      note,
+      locale,
+      textInput,
+      t,
+      revokeAiConsent,
+      markDeviceQuotaExhausted,
+      markGlobalQuotaExhausted,
+      navigateToReviewWithAnalysis,
+      navigateToReviewWithLabel,
+    ]
+  );
 
-      if (response.status === 'not_food') {
-        setBannerError({ kind: 'not_food', detail: response.notes ?? null });
-        return;
-      }
-      if (response.status === 'unclear') {
-        setBannerError({ kind: 'unclear', detail: response.notes ?? null });
-        return;
-      }
-
-      navigateToReviewWithAnalysis(response, {
-        tempPhotoUri: null,
-        aiImageBase64: null,
-        aiImageMimeType: null,
-        userNote: trimmedText,
-      });
-    } catch (error) {
-      if (error instanceof ApiClientError) {
-        const detail = error.resetAt
-          ? t('settings.quotaResetAt', { resetAt: error.resetAt })
-          : null;
-        setBannerError({
-          kind: mapApiErrorToBannerKind(error),
-          detail,
-        });
-      } else {
-        setBannerError({ kind: 'server_error' });
-      }
-    } finally {
-      setIsAnalyzing(false);
+  const handleAnalyze = useCallback(() => {
+    if (!deviceId || isAnalyzing || quotaExhausted) {
+      return;
     }
+    if (mode === 'photo' && !capturedUri) {
+      return;
+    }
+    if (mode === 'text' && textInput.trim().length === 0) {
+      return;
+    }
+    if (!hasValidAiConsent) {
+      setConsentModalVisible(true);
+      return;
+    }
+    void executeAnalyze();
   }, [
     deviceId,
     isAnalyzing,
+    quotaExhausted,
     mode,
     capturedUri,
-    note,
-    apiBaseUrl,
-    locale,
     textInput,
-    t,
-    navigateToReviewWithAnalysis,
-    navigateToReviewWithLabel,
+    hasValidAiConsent,
+    executeAnalyze,
   ]);
 
-  const canAnalyze =
-    !isAnalyzing &&
-    (mode === 'text'
-      ? textInput.trim().length > 0
-      : Boolean(capturedUri));
+  const handleConsentAgree = useCallback(async () => {
+    if (requestGuardRef.current.isConsentWriteInFlight()) {
+      return;
+    }
+    setConsentSubmitting(true);
+    let grantFailedWhileActive = false;
+    try {
+      const approved = await requestGuardRef.current.runConsentThenAction({
+        grantConsent: async (opts) => {
+          const ok = await grantAiConsent(opts);
+          if (!ok && !opts?.signal?.aborted) {
+            grantFailedWhileActive = true;
+          }
+          return ok;
+        },
+        isStillAllowed: () => {
+          const latest = useAppStore.getState();
+          return (
+            latest.hasValidAiConsent &&
+            !isAnyQuotaExhausted(
+              latest.deviceQuotaExhaustedResetAt,
+              latest.globalQuotaExhaustedResetAt
+            )
+          );
+        },
+        onApproved: async (pendingSeq) => {
+          setConsentModalVisible(false);
+          await executeAnalyze(pendingSeq);
+        },
+      });
+      if (!approved && grantFailedWhileActive) {
+        setConsentModalVisible(false);
+        useToastStore.getState().showToast({
+          message: t('errors.generic'),
+          tone: 'warning',
+          durationMs: 2800,
+        });
+      }
+    } finally {
+      setConsentSubmitting(false);
+    }
+  }, [grantAiConsent, executeAnalyze, t]);
+
+  const handleConsentDismiss = useCallback(() => {
+    requestGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setConsentModalVisible(false);
+  }, []);
+
+  const providerDisplayName = getProviderDisplayName(aiPrivacyConfig, locale);
+
+  const hasAnalyzeInput =
+    mode === 'text' ? textInput.trim().length > 0 : Boolean(capturedUri);
+  const canAnalyze = !isAnalyzing && !quotaExhausted && hasAnalyzeInput;
+  const manualFallbackLabel =
+    mode === 'text' && textInput.trim().length > 0
+      ? t('capture.manualFallbackKeepText')
+      : t('capture.manualFallback');
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bgCanvas }]}>
@@ -628,6 +899,8 @@ export default function CaptureScreen() {
                         onPress={() => {
                           if (mode !== captureMode) {
                             hapticSelection();
+                            requestGuardRef.current.cancel();
+                            setConsentSubmitting(false);
                             setMode(captureMode);
                             setBannerError(null);
                           }
@@ -683,7 +956,14 @@ export default function CaptureScreen() {
                   <StatusBanner
                     kind={bannerError.kind}
                     detail={bannerError.detail}
-                    onRetry={canAnalyze ? () => void handleAnalyze() : undefined}
+                    onManualFallback={handleManualFallback}
+                    manualLabel={manualFallbackLabel}
+                    canRetry={canAnalyze && hasValidAiConsent && !quotaExhausted}
+                    onRetry={
+                      canAnalyze && hasValidAiConsent && !quotaExhausted
+                        ? () => void executeAnalyze()
+                        : undefined
+                    }
                     onDismiss={() => setBannerError(null)}
                   />
                 )}
@@ -1227,7 +1507,9 @@ export default function CaptureScreen() {
                   >
                     {isAnalyzing
                       ? t('capture.analyzing')
-                      : t('capture.analyzeBtn')}
+                      : quotaExhausted
+                        ? t('capture.quotaExhaustedCta')
+                        : t('capture.analyzeBtn')}
                   </Text>
                 </View>
               )}
@@ -1235,6 +1517,17 @@ export default function CaptureScreen() {
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
+
+      <AiConsentModal
+        visible={consentModalVisible}
+        providerName={providerDisplayName}
+        providerRouteId={aiPrivacyConfig.providerRouteId}
+        isVerifiedConfig={isAiAvailableForCurrentBackend}
+        isSubmitting={consentSubmitting}
+        onAgree={handleConsentAgree}
+        onManual={handleManualFallback}
+        onDismiss={handleConsentDismiss}
+      />
     </View>
   );
 }

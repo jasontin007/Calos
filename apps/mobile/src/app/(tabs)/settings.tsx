@@ -32,16 +32,17 @@ import {
   PieChart,
   Ruler,
   Scale,
+  ShieldCheck,
   Sparkles,
   Target,
   Wrench,
   X,
 } from 'lucide-react-native';
 import {
-  QuotaResponseSchema,
   calculateNutritionTargets,
   cmToFtIn,
   ftInToCm,
+  isAppDisclosedAiProviderRouteId,
   kgToLb,
   lbToKg,
   round1,
@@ -63,6 +64,11 @@ import {
   upsertReminder,
 } from '../../db/repositories/reminderRepo';
 import { getAppMeta } from '../../db/repositories/profileRepo';
+import { ApiClientError, fetchQuota } from '../../services/api-client';
+import {
+  getProviderDisplayName,
+  isQuotaExhaustedActive,
+} from '../../services/ai-consent';
 import {
   exportJsonBackup,
   exportMealsCsv,
@@ -101,6 +107,7 @@ type SettingsSheetKey =
   | 'unit'
   | 'reminders'
   | 'backup'
+  | 'aiConsent'
   | 'dev'
   | 'disclaimer'
   | null;
@@ -122,6 +129,19 @@ export default function SettingsScreen() {
   const profile = useAppStore((s) => s.profile);
   const deviceId = useAppStore((s) => s.deviceId);
   const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const aiPrivacyConfig = useAppStore((s) => s.aiPrivacyConfig);
+  const hasValidAiConsent = useAppStore((s) => s.hasValidAiConsent);
+  const aiConsentRevokePendingSave = useAppStore(
+    (s) => s.aiConsentRevokePendingSave
+  );
+  const isAiAvailableForCurrentBackend = useAppStore(
+    (s) => s.isAiAvailableForCurrentBackend
+  );
+  const globalQuotaExhaustedResetAt = useAppStore(
+    (s) => s.globalQuotaExhaustedResetAt
+  );
+  const revokeAiConsent = useAppStore((s) => s.revokeAiConsent);
+  const syncQuotaFromResponse = useAppStore((s) => s.syncQuotaFromResponse);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const reloadProfile = useAppStore((s) => s.reloadProfile);
@@ -179,6 +199,7 @@ export default function SettingsScreen() {
   const [quotaLoading, setQuotaLoading] = useState(false);
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const quotaInFlightRef = useRef(false);
+  const quotaFetchSeqRef = useRef(0);
 
   // Reminders & Backup state
   const [reminders, setReminders] = useState<ReminderSetting[]>([]);
@@ -268,48 +289,72 @@ export default function SettingsScreen() {
 
   const handleFetchQuota = useCallback(
     async (baseUrlOverride?: string) => {
-      if (!deviceId || quotaInFlightRef.current) {
+      const latest = useAppStore.getState();
+      // Zero network requests before consent, after withdrawal, or after URL change.
+      if (!latest.hasValidAiConsent) {
+        setQuota(null);
+        setQuotaError(null);
+        setQuotaLoading(false);
         return;
       }
+      if (!latest.deviceId || quotaInFlightRef.current) {
+        return;
+      }
+      const seq = ++quotaFetchSeqRef.current;
       quotaInFlightRef.current = true;
       setQuotaLoading(true);
       setQuotaError(null);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
       try {
-        const baseUrl = (baseUrlOverride ?? apiBaseUrl).replace(/\/+$/, '');
-        const res = await fetch(`${baseUrl}/api/v1/quota`, {
-          method: 'GET',
-          headers: {
-            'X-Device-Id': deviceId,
-          },
-          signal: controller.signal,
+        const baseUrl = (baseUrlOverride ?? latest.apiBaseUrl).replace(/\/+$/, '');
+        const parsed = await fetchQuota({
+          apiBaseUrl: baseUrl,
+          deviceId: latest.deviceId,
+          aiConsentGranted: latest.hasValidAiConsent,
+          aiProviderRouteId: latest.aiPrivacyConfig.providerRouteId,
+          aiDisclosureVersion: latest.aiPrivacyConfig.disclosureVersion,
+          timeoutMs: 8_000,
         });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+        if (seq !== quotaFetchSeqRef.current || !useAppStore.getState().hasValidAiConsent) {
+          return;
         }
-        const json: unknown = await res.json();
-        setQuota(QuotaResponseSchema.parse(json));
-      } catch {
-        // Status card shows '—' on failure instead of a stale figure.
-        setQuota(null);
-        setQuotaError(t('settings.quotaError'));
+        setQuota(parsed);
+        // Sync device and authoritative global quota states separately:
+        // device remaining > 0 must NEVER clear an active global cap.
+        syncQuotaFromResponse(parsed);
+      } catch (err) {
+        if (seq !== quotaFetchSeqRef.current) {
+          return;
+        }
+        if (err instanceof ApiClientError && err.code === 'CONSENT_MISMATCH') {
+          void revokeAiConsent();
+          setQuota(null);
+          setQuotaError(t('consent.mismatchError'));
+        } else {
+          // Status card shows '—' on failure instead of a stale figure.
+          setQuota(null);
+          setQuotaError(t('settings.quotaError'));
+        }
       } finally {
-        clearTimeout(timer);
-        quotaInFlightRef.current = false;
-        setQuotaLoading(false);
+        if (seq === quotaFetchSeqRef.current) {
+          quotaInFlightRef.current = false;
+          setQuotaLoading(false);
+        }
       }
     },
-    [apiBaseUrl, deviceId, t]
+    [syncQuotaFromResponse, revokeAiConsent, t]
   );
 
-  // UX Quick Wins #5: fetch today's quota as soon as Settings is opened
-  // (previously only when the dev sheet was opened). A failure only
-  // blanks the quota figure; other settings stay usable.
+  // Only query today's quota after explicit AI consent. Before consent or
+  // after withdrawal, keep quota blank with zero device-ID transmissions.
   useFocusEffect(
     useCallback(() => {
+      if (!hasValidAiConsent) {
+        setQuota(null);
+        setQuotaError(null);
+        return;
+      }
       void handleFetchQuota();
-    }, [handleFetchQuota])
+    }, [handleFetchQuota, hasValidAiConsent])
   );
 
   if (!profile) {
@@ -617,18 +662,58 @@ export default function SettingsScreen() {
   };
 
   const handleSaveApiUrl = async () => {
+    quotaFetchSeqRef.current += 1;
+    quotaInFlightRef.current = false;
+    setQuota(null);
+    setQuotaError(null);
     await setApiBaseUrl(apiUrlDraft);
     showToast(t('settings.apiUrlSaved'));
-    // Pass the new URL explicitly: the closure still holds the old one.
-    void handleFetchQuota(apiUrlDraft.trim() || DEFAULT_API_BASE_URL);
+    // Re-read latest store state after URL change: changing URL invalidates
+    // prior consent so zero X-Device-Id / quota requests are sent to the new URL.
+    const latest = useAppStore.getState();
+    if (latest.hasValidAiConsent) {
+      void handleFetchQuota(latest.apiBaseUrl);
+    }
   };
 
   const handleResetApiUrl = async () => {
+    quotaFetchSeqRef.current += 1;
+    quotaInFlightRef.current = false;
+    setQuota(null);
+    setQuotaError(null);
     setApiUrlDraft(DEFAULT_API_BASE_URL);
     await setApiBaseUrl(null);
     showToast(t('settings.apiUrlSaved'));
-    void handleFetchQuota(DEFAULT_API_BASE_URL);
+    const latest = useAppStore.getState();
+    if (latest.hasValidAiConsent) {
+      void handleFetchQuota(latest.apiBaseUrl);
+    }
   };
+
+  const handleWithdrawAiConsent = async () => {
+    quotaFetchSeqRef.current += 1;
+    quotaInFlightRef.current = false;
+    const persisted = await revokeAiConsent();
+    setQuota(null);
+    setQuotaError(null);
+    if (persisted) {
+      showToast(t('consent.withdrawnToast'));
+    } else {
+      showToast(t('consent.withdrawSaveFailedToast'), 'warning');
+    }
+  };
+
+  const providerDisplayName = getProviderDisplayName(
+    aiPrivacyConfig,
+    profile.locale
+  );
+  const hasVerifiedRouteDisclosure =
+    isAiAvailableForCurrentBackend &&
+    isAppDisclosedAiProviderRouteId(aiPrivacyConfig.providerRouteId) &&
+    Boolean(providerDisplayName);
+  const globalQuotaExhausted = isQuotaExhaustedActive(
+    globalQuotaExhaustedResetAt
+  );
 
   const activityOptions: Array<{ key: ActivityLevel; label: string }> = [
     { key: 'sedentary', label: t('onboarding.activitySedentary') },
@@ -780,6 +865,20 @@ export default function SettingsScreen() {
           value: 'JSON · CSV',
         },
         {
+          key: 'aiConsent',
+          sheet: 'aiConsent',
+          icon: <ShieldCheck size={17} color="#10B981" />,
+          tint: 'rgba(16, 185, 129, 0.15)',
+          label: t('consent.settingsRowLabel'),
+          value: aiConsentRevokePendingSave
+            ? t('consent.statusWithdrawPending')
+            : hasValidAiConsent
+              ? t('consent.statusGranted', { provider: providerDisplayName ?? '' })
+              : isAiAvailableForCurrentBackend
+                ? t('consent.statusNotGranted')
+                : t('consent.statusProviderUnknown'),
+        },
+        {
           key: 'dev',
           sheet: 'dev',
           icon: <Wrench size={17} color={colors.textSecondary} />,
@@ -815,6 +914,8 @@ export default function SettingsScreen() {
         return t('settings.remindersSection');
       case 'backup':
         return t('settings.backupSection');
+      case 'aiConsent':
+        return t('consent.withdrawTitle');
       case 'dev':
         return t('settings.aiQuotaSection');
       case 'disclaimer':
@@ -1762,12 +1863,104 @@ export default function SettingsScreen() {
           </View>
         );
 
+      case 'aiConsent':
+        return (
+          <View style={styles.sheetStack}>
+            <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>
+              {aiConsentRevokePendingSave
+                ? t('consent.statusWithdrawPending')
+                : hasValidAiConsent && hasVerifiedRouteDisclosure
+                  ? t('consent.statusGranted', { provider: providerDisplayName ?? '' })
+                  : hasVerifiedRouteDisclosure
+                    ? t('consent.statusNotGranted')
+                    : t('consent.statusProviderUnknown')}
+            </Text>
+            {aiConsentRevokePendingSave && (
+              <Text style={[styles.smallLabel, { color: colors.statusOver }]}>
+                {t('consent.withdrawSaveFailedBanner')}
+              </Text>
+            )}
+            <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
+              • {t('consent.detailPurpose')}
+            </Text>
+            <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
+              • {t('consent.detailData')}
+            </Text>
+            <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
+              • {t('consent.detailRefineData')}
+            </Text>
+            <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
+              •{' '}
+              {hasVerifiedRouteDisclosure && providerDisplayName
+                ? t('consent.detailProviderKnown', {
+                    provider: providerDisplayName,
+                  })
+                : t('consent.detailProviderUnknown')}
+            </Text>
+            <Text
+              style={[
+                styles.smallLabel,
+                {
+                  color: hasVerifiedRouteDisclosure
+                    ? colors.textSecondary
+                    : colors.statusWarning,
+                },
+              ]}
+            >
+              •{' '}
+              {hasVerifiedRouteDisclosure
+                ? t('consent.detailRetentionVerified')
+                : t('consent.detailUnverifiedTerms')}
+            </Text>
+            <Text style={[styles.smallLabel, { color: colors.textSecondary }]}>
+              • {t('consent.detailLocalManual')}
+            </Text>
+
+            {(hasValidAiConsent || aiConsentRevokePendingSave) && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  aiConsentRevokePendingSave
+                    ? t('consent.retryWithdrawBtn')
+                    : t('consent.withdrawBtn')
+                }
+                style={[
+                  styles.outlineBtn,
+                  {
+                    borderColor: colors.statusOver,
+                    backgroundColor: colors.glassInner,
+                    marginTop: SPACING.xs,
+                  },
+                ]}
+                onPress={() => {
+                  hapticWarning();
+                  void handleWithdrawAiConsent();
+                }}
+              >
+                <Text
+                  style={[styles.outlineBtnText, { color: colors.statusOver }]}
+                >
+                  {aiConsentRevokePendingSave
+                    ? t('consent.retryWithdrawBtn')
+                    : t('consent.withdrawBtn')}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        );
+
       case 'dev':
         return (
           <View style={styles.sheetStack}>
             <View style={styles.quotaHeaderRow}>
               <View style={styles.flex}>
-                {quotaLoading ? (
+                {!hasValidAiConsent ? (
+                  <Text
+                    style={[styles.mutedText, { color: colors.textSecondary }]}
+                  >
+                    {t('consent.settingsQuotaDisabled')}
+                  </Text>
+                ) : quotaLoading ? (
                   <ActivityIndicator
                     size="small"
                     color={colors.brandPrimary}
@@ -1787,6 +1980,16 @@ export default function SettingsScreen() {
                         dailyLimit: quota.dailyLimit,
                       })}
                     </Text>
+                    {globalQuotaExhausted && (
+                      <Text
+                        style={[
+                          styles.smallLabel,
+                          { color: colors.statusOver },
+                        ]}
+                      >
+                        {t('settings.globalQuotaExhaustedNotice')}
+                      </Text>
+                    )}
                     <Text
                       style={[
                         styles.smallLabel,
@@ -1807,14 +2010,19 @@ export default function SettingsScreen() {
               </View>
 
               <Pressable
+                disabled={!hasValidAiConsent}
                 style={[
                   styles.smallOutlineBtn,
                   {
                     borderColor: colors.glassBorder,
                     backgroundColor: colors.glassInner,
+                    opacity: hasValidAiConsent ? 1 : 0.45,
                   },
                 ]}
                 onPress={() => {
+                  if (!hasValidAiConsent) {
+                    return;
+                  }
                   hapticLight();
                   void handleFetchQuota();
                 }}
@@ -2002,21 +2210,37 @@ export default function SettingsScreen() {
                       tabularNums(),
                       {
                         color:
-                          quota && isQuotaLow(quota.remaining)
+                          hasValidAiConsent &&
+                          (globalQuotaExhausted ||
+                            (quota && isQuotaLow(quota.remaining)))
                             ? colors.statusWarning
                             : colors.textPrimary,
                       },
                     ]}
                     numberOfLines={1}
                   >
-                    {quota
-                      ? t('settings.quotaRemainingShort', {
-                          remaining: quota.remaining,
-                          dailyLimit: quota.dailyLimit,
-                        })
-                      : '—'}
+                    {!hasValidAiConsent
+                      ? t('consent.settingsQuotaCardOff')
+                      : globalQuotaExhausted
+                        ? t('consent.settingsQuotaCardGlobalFull')
+                        : quota
+                          ? t('settings.quotaRemainingShort', {
+                              remaining: quota.remaining,
+                              dailyLimit: quota.dailyLimit,
+                            })
+                          : '—'}
                   </Text>
-                  {quotaResetLabel && (
+                  {!hasValidAiConsent ? (
+                    <Text
+                      style={[
+                        styles.statusHint,
+                        { color: colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {t('consent.settingsQuotaCardOffHint')}
+                    </Text>
+                  ) : quotaResetLabel ? (
                     <Text
                       style={[
                         styles.statusHint,
@@ -2026,6 +2250,16 @@ export default function SettingsScreen() {
                       numberOfLines={1}
                     >
                       {quotaResetLabel}
+                    </Text>
+                  ) : (
+                    <Text
+                      style={[
+                        styles.statusHint,
+                        { color: colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {t('consent.settingsQuotaHint')}
                     </Text>
                   )}
                 </View>
@@ -2132,6 +2366,42 @@ export default function SettingsScreen() {
               </GlassCard>
             </Pressable>
           </BentoEntrance>
+
+          {/* Unsaved AI consent withdrawal warning & persistent retry entry */}
+          {aiConsentRevokePendingSave && (
+            <BentoEntrance index={2}>
+              <GlassCard
+                variant="solid"
+                radius={18}
+                contentStyle={[styles.sheetStack, { padding: SPACING.md }]}
+              >
+                <Text style={[styles.smallLabel, { color: colors.statusOver }]}>
+                  {t('consent.withdrawSaveFailedBanner')}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('consent.retryWithdrawBtn')}
+                  style={[
+                    styles.outlineBtn,
+                    {
+                      borderColor: colors.statusOver,
+                      backgroundColor: colors.glassInner,
+                    },
+                  ]}
+                  onPress={() => {
+                    hapticWarning();
+                    void handleWithdrawAiConsent();
+                  }}
+                >
+                  <Text
+                    style={[styles.outlineBtnText, { color: colors.statusOver }]}
+                  >
+                    {t('consent.retryWithdrawBtn')}
+                  </Text>
+                </Pressable>
+              </GlassCard>
+            </BentoEntrance>
+          )}
 
           {/* iOS grouped rows on solid cards (UX Quick Wins #1) */}
           {groups.map((group, groupIdx) => (

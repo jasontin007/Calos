@@ -10,17 +10,27 @@ enabled = true
 enabled = true
 
 [vars]
-AI_PROVIDER = "auto"
+AI_PROVIDER = "openai_compatible"
 GEMINI_MODEL = "gemini-4-hydrogen"
 GEMINI_THINKING_LEVEL = "low"
-OPENAI_BASE_URL = "https://api.openai.com/v1"
-OPENAI_MODEL = "gpt-4o-mini"
-DAILY_QUOTA = "30"
+OPENAI_BASE_URL = "https://openrouter.ai/api/v1"
+OPENAI_MODEL = "qwen/qwen3-vl-235b-a22b-instruct"
+# Device quota is hard-capped at 10 in code (even if legacy DAILY_QUOTA=30 is set).
+DAILY_QUOTA = "10"
+# Test-period shared global daily hard cap decided by Jason (50/day across all devices).
+# Local/Workers config only — production Cloud Run env & deployment are still pending (Cloud Run 待部署).
+GLOBAL_DAILY_QUOTA = "50"
+# Paid AI stays fail-closed (503) until ALL of the following are configured:
+# 1) GLOBAL_DAILY_QUOTA = "50" (decided for test period; Cloud Run 待部署)
+# 2) QUOTA_REDIS_REST_URL and QUOTA_REDIS_REST_TOKEN (shared atomic Redis store; file/KV/memory rejected)
+# 3) AI_ACCOUNT_TERMS_VERIFIED = "true" (after verifying OpenRouter account ZDR/logging/training toggles)
+AI_ACCOUNT_TERMS_VERIFIED = "false"
+AI_DISCLOSURE_VERSION = "2026-12-29-v2"
+TRUSTED_PROXY_MODE = "cloudflare"
 IP_BURST_LIMIT = "15"
 MOCK_AI = "false"
 
-# Optional KV namespace for distributed rate-limiting & daily device quota in production.
-# Create with: npx wrangler kv namespace create QUOTA_KV
+# Optional KV namespace (mock / non-paid only; NOT permitted as paid AI quota store).
 # [[kv_namespaces]]
 # binding = "QUOTA_KV"
 # id = "replace-with-your-kv-namespace-id"

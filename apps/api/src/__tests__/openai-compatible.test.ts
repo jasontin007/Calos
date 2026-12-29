@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AI_CONSENT_ROUTE_HEADER,
+  AI_DISCLOSURE_VERSION_HEADER,
+  CURRENT_AI_DISCLOSURE_VERSION,
   FoodAnalysisResponseSchema,
   HealthResponseSchema,
+  OPENROUTER_DISCLOSED_MODEL,
+  OPENROUTER_PINNED_PROVIDER_ROUTING,
+  isOpenRouterUrl,
   type FoodAnalysisResponse,
 } from '@calos/shared';
 import { createApp } from '../app.js';
+import { InMemoryQuotaStore } from '../middleware/rate-limit.js';
 import {
   analyzeFoodPhotoWithOpenAICompatible,
   analyzeFoodTextWithOpenAICompatible,
@@ -150,7 +157,18 @@ describe('OpenAI-Compatible Provider & Env Resolution', () => {
   });
 
   describe('analyzeFoodPhoto / Text / Refine with OpenAI-compatible fetch', () => {
-    it('sends OpenRouter X-Title header, strips duplicate data URL prefix, and recomputes totals', async () => {
+    it('detects exact OpenRouter HTTPS host and rejects lookalike/HTTP/path-spoofed URLs', () => {
+      expect(isOpenRouterUrl('https://openrouter.ai/api/v1')).toBe(true);
+      expect(isOpenRouterUrl('https://OPENROUTER.AI/api/v1/')).toBe(true);
+      expect(isOpenRouterUrl('http://openrouter.ai/api/v1')).toBe(false);
+      expect(isOpenRouterUrl('https://openrouter.ai.evil.com/api/v1')).toBe(false);
+      expect(isOpenRouterUrl('https://evil-openrouter.ai/api/v1')).toBe(false);
+      expect(isOpenRouterUrl('https://example.com/openrouter.ai/v1')).toBe(false);
+      expect(isOpenRouterUrl('https://api.openai.com/v1')).toBe(false);
+      expect(isOpenRouterUrl('not-a-url')).toBe(false);
+    });
+
+    it('sends OpenRouter X-Title header, pins DeepInfra/Parasail ZDR no-fallback provider routing, strips duplicate data URL prefix, and recomputes totals', async () => {
       const captured: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
       const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         captured.push({
@@ -175,7 +193,7 @@ describe('OpenAI-Compatible Provider & Env Resolution', () => {
       const result = await analyzeFoodPhotoWithOpenAICompatible({
         baseUrl: 'https://openrouter.ai/api/v1/',
         apiKey: 'sk-or-test-key',
-        model: 'qwen/qwen2.5-vl-72b-instruct',
+        model: OPENROUTER_DISCLOSED_MODEL,
         fetchFn: mockFetch,
         request: {
           imageBase64: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
@@ -190,6 +208,25 @@ describe('OpenAI-Compatible Provider & Env Resolution', () => {
       expect(captured[0].headers['Authorization']).toBe('Bearer sk-or-test-key');
       expect(captured[0].headers['X-Title']).toBe('Calos');
       expect(captured[0].body.response_format).toEqual({ type: 'json_object' });
+      expect(captured[0].body.provider).toEqual(OPENROUTER_PINNED_PROVIDER_ROUTING);
+      expect(captured[0].body.provider).toEqual({
+        only: ['deepinfra', 'parasail'],
+        zdr: true,
+        data_collection: 'deny',
+        allow_fallbacks: false,
+      });
+
+      // Lookalike host containing "openrouter.ai" must NOT receive OpenRouter headers or provider block
+      await analyzeFoodTextWithOpenAICompatible({
+        baseUrl: 'https://openrouter.ai.evil.example/v1',
+        apiKey: 'sk-other',
+        model: OPENROUTER_DISCLOSED_MODEL,
+        fetchFn: mockFetch,
+        request: { text: 'apple', locale: 'en' },
+      });
+      expect(captured).toHaveLength(2);
+      expect(captured[1].headers['X-Title']).toBeUndefined();
+      expect(captured[1].body.provider).toBeUndefined();
 
       const userParts = captured[0].body.messages[1].content;
       expect(userParts[1]).toEqual({
@@ -302,41 +339,33 @@ describe('OpenAI-Compatible Provider & Env Resolution', () => {
       });
     });
 
-    it('retries once without response_format when upstream rejects response_format with HTTP 400', async () => {
-      const bodies: Array<Record<string, unknown>> = [];
+    it('does NOT auto-retry when upstream rejects response_format with HTTP 400 (strictly 1 upstream attempt)', async () => {
       let attempt = 0;
 
-      const retryFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const noRetryFetch = (async () => {
         attempt++;
-        bodies.push(JSON.parse(String(init?.body)));
-        if (attempt === 1) {
-          return new Response(
-            JSON.stringify({
-              error: { message: 'Invalid parameter: response_format json_object is not supported' },
-            }),
-            { status: 400 }
-          );
-        }
         return new Response(
           JSON.stringify({
-            choices: [{ message: { content: JSON.stringify(sampleMeal({ sourceKind: 'text_ai' })) } }],
+            error: { message: 'Invalid parameter: response_format json_object is not supported' },
           }),
-          { status: 200 }
+          { status: 400 }
         );
       }) as unknown as typeof fetch;
 
-      const res = await analyzeFoodTextWithOpenAICompatible({
-        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-        apiKey: 'zhipu-key',
-        model: 'glm-4v-flash',
-        fetchFn: retryFetch,
-        request: { text: '雞腿便當', locale: 'zh-TW' },
+      await expect(
+        analyzeFoodTextWithOpenAICompatible({
+          baseUrl: 'https://openrouter.ai/api/v1',
+          apiKey: 'sk-or-test',
+          model: OPENROUTER_DISCLOSED_MODEL,
+          fetchFn: noRetryFetch,
+          request: { text: '雞腿便當', locale: 'zh-TW' },
+        })
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'UPSTREAM_ERROR',
       });
 
-      expect(attempt).toBe(2);
-      expect(bodies[0]).toHaveProperty('response_format');
-      expect(bodies[1]).not.toHaveProperty('response_format');
-      expect(res.totalCalories).toBe(580);
+      expect(attempt).toBe(1);
     });
 
     it('maps request timeout to 504 UPSTREAM_TIMEOUT', async () => {
@@ -381,21 +410,29 @@ describe('OpenAI-Compatible Provider & Env Resolution', () => {
       vi.stubGlobal('fetch', errorFetch);
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-      const app = createApp();
+      const mockAtomicStore = new InMemoryQuotaStore();
+      Object.defineProperty(mockAtomicStore, 'durability', {
+        value: 'distributed_atomic',
+      });
+      const app = createApp({ getQuotaStore: () => mockAtomicStore });
       const res = await app.fetch(
         new Request('http://localhost/api/v1/analyze/text', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-Device-Id': DEVICE_ID,
+            [AI_CONSENT_ROUTE_HEADER]: 'openrouter_qwen3_vl_235b',
+            [AI_DISCLOSURE_VERSION_HEADER]: CURRENT_AI_DISCLOSURE_VERSION,
           },
           body: JSON.stringify({ text: 'latte', locale: 'en' }),
         }),
         {
           AI_PROVIDER: 'openai_compatible',
-          OPENAI_BASE_URL: 'https://api.openai.com/v1',
+          OPENAI_BASE_URL: 'https://openrouter.ai/api/v1',
           OPENAI_API_KEY: 'sk-secret1234567890',
-          OPENAI_MODEL: 'gpt-4o-mini',
+          OPENAI_MODEL: OPENROUTER_DISCLOSED_MODEL,
+          GLOBAL_DAILY_QUOTA: '100',
+          AI_ACCOUNT_TERMS_VERIFIED: 'true',
         }
       );
 

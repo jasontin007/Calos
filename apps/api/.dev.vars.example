@@ -8,55 +8,51 @@
 AI_PROVIDER=auto
 MOCK_AI=true
 MOCK_DELAY_MS=600
-DAILY_QUOTA=30
+
+# Per-device daily quota (hard-capped at 10 during test period; legacy DAILY_QUOTA=30 will NOT widen it)
+DAILY_QUOTA=10
+
+# Test-period shared global daily hard cap decided by Jason (50/day across all devices).
+# Local template only — production Cloud Run env & deployment are still pending (Cloud Run 待部署).
+GLOBAL_DAILY_QUOTA=50
+
+# Required for real paid AI paths: shared distributed atomic store (Redis REST / Upstash).
+# File, memory, and KV stores are NOT accepted on paid AI paths (fail closed with 503).
+# QUOTA_REDIS_REST_URL=
+# QUOTA_REDIS_REST_TOKEN=
+
+# Optional local file store — strictly for local MOCK_AI=true / localhost simulation ONLY (never paid AI):
+# QUOTA_STATE_FILE=./.calos-quota.json
+
+# Fail-closed privacy & account terms verification gate for real paid AI.
+# Keep false until OpenRouter account toggles (Private Input/Output Logging OFF,
+# OpenRouter Use of Inputs/Outputs OFF, training providers OFF, ZDR only ON) are verified.
+AI_ACCOUNT_TERMS_VERIFIED=false
+AI_DISCLOSURE_VERSION=2026-12-29-v2
+
+# Trusted proxy header mode: none | cloud_run | cloudflare (default: none — never trust spoofable IP headers)
+TRUSTED_PROXY_MODE=none
 IP_BURST_LIMIT=15
 PORT=8787
 
 # ------------------------------------------------------------------------------
-# 1) OpenAI-Compatible Vision Providers (OpenRouter, Qwen-VL, GLM-4V, OpenAI, Ollama)
+# 1) Verified Production Paid Route: OpenRouter -> Qwen3-VL-235B (DeepInfra / Parasail ZDR)
+# Exact host https://openrouter.ai/api/v1 sends X-Title: Calos and pins:
+#   provider: { only: ["deepinfra", "parasail"], zdr: true, data_collection: "deny", allow_fallbacks: false }
 # ------------------------------------------------------------------------------
-OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4o-mini
-
-# --- Preset: OpenRouter (vision models, auto-sends X-Title: Calos) ---
 # AI_PROVIDER=openai_compatible
 # OPENAI_BASE_URL=https://openrouter.ai/api/v1
 # OPENAI_API_KEY=sk-or-v1-...
-# OPENAI_MODEL=qwen/qwen2.5-vl-72b-instruct
+# OPENAI_MODEL=qwen/qwen3-vl-235b-a22b-instruct
+# AI_ACCOUNT_TERMS_VERIFIED=true
 
-# --- Preset: Alibaba DashScope International (Qwen-VL) ---
-# AI_PROVIDER=openai_compatible
-# OPENAI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-# OPENAI_API_KEY=sk-...
-# OPENAI_MODEL=qwen-vl-plus
-
-# --- Preset: Alibaba DashScope China (Qwen-VL) ---
-# AI_PROVIDER=openai_compatible
-# OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-# OPENAI_API_KEY=sk-...
-# OPENAI_MODEL=qwen-vl-plus
-
-# --- Preset: Zhipu BigModel (GLM-4V-Flash) ---
-# AI_PROVIDER=openai_compatible
-# OPENAI_BASE_URL=https://open.bigmodel.cn/api/paas/v4
-# OPENAI_API_KEY=...
-# OPENAI_MODEL=glm-4v-flash
-
-# --- Preset: OpenAI Official ---
-# AI_PROVIDER=openai_compatible
-# OPENAI_BASE_URL=https://api.openai.com/v1
-# OPENAI_API_KEY=sk-...
-# OPENAI_MODEL=gpt-4o-mini
-
-# --- Preset: Local Ollama (no API key required on localhost / 127.0.0.1) ---
-# AI_PROVIDER=openai_compatible
-# OPENAI_BASE_URL=http://127.0.0.1:11434/v1
-# OPENAI_API_KEY=
-# OPENAI_MODEL=qwen2.5vl:7b
+# --- Local Ollama (non-paid localhost only, no API key required) ---
+OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+OPENAI_API_KEY=
+OPENAI_MODEL=qwen2.5vl:7b
 
 # ------------------------------------------------------------------------------
-# 2) Google Gemini Interactions API (supported regions)
+# 2) Google Gemini Interactions API (supported regions; requires AI_ACCOUNT_TERMS_VERIFIED=true)
 # ------------------------------------------------------------------------------
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-4-hydrogen

@@ -30,6 +30,18 @@ export function createInMemoryTestDb(): TestDbHandle {
       };
     },
 
+    runSync(
+      sql: string,
+      params: readonly SqlBindValue[] = []
+    ): DbRunResult {
+      const stmt = raw.prepare(sql);
+      const res = stmt.run(...params);
+      return {
+        lastInsertRowId: Number(res.lastInsertRowid ?? 0),
+        changes: Number(res.changes ?? 0),
+      };
+    },
+
     async getFirstAsync<T = Record<string, unknown>>(
       sql: string,
       params: readonly SqlBindValue[] = []
@@ -77,6 +89,41 @@ export function createInMemoryTestDb(): TestDbHandle {
       } finally {
         txDepth -= 1;
       }
+    },
+
+    withTransactionSync<T>(fn: () => T): T {
+      const inRawTx = Boolean(
+        (raw as { isTransaction?: boolean }).isTransaction
+      );
+      if (txDepth > 0 || inRawTx) {
+        throw new Error(
+          'Cannot run an independent synchronous transaction while another SQLite transaction is active'
+        );
+      }
+
+      txDepth += 1;
+      raw.exec('BEGIN;');
+      try {
+        const result = fn();
+        raw.exec('COMMIT;');
+        return result;
+      } catch (err) {
+        try {
+          raw.exec('ROLLBACK;');
+        } catch {
+          // Preserve original error (e.g. SQLITE_READONLY).
+        }
+        throw err;
+      } finally {
+        txDepth -= 1;
+      }
+    },
+
+    isInTransactionSync(): boolean {
+      return (
+        txDepth > 0 ||
+        Boolean((raw as { isTransaction?: boolean }).isTransaction)
+      );
     },
   };
 

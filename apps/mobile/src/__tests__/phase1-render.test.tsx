@@ -365,9 +365,11 @@ const MOCK_MEAL: Meal = {
 const MOCK_DB: DbClient = {
   execAsync: async () => {},
   runAsync: async () => ({ lastInsertRowId: 1, changes: 1 }),
+  runSync: () => ({ lastInsertRowId: 1, changes: 1 }),
   getFirstAsync: async () => null,
   getAllAsync: async () => [],
   withTransactionAsync: async (fn) => fn(),
+  withTransactionSync: (fn) => fn(),
 };
 
 describe('Phase 1 React 19.3.0 render & hooks verification', () => {

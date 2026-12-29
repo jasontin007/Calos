@@ -4,6 +4,7 @@ import {
   AnalyzeRefineRequestSchema,
   AnalyzeTextRequestSchema,
   BackupPayloadSchema,
+  CURRENT_AI_DISCLOSURE_VERSION,
   CreateMealInputSchema,
   FOOD_ANALYSIS_JSON_SCHEMA,
   FoodAnalysisResponseSchema,
@@ -13,7 +14,12 @@ import {
   ReminderSettingSchema,
   UpdateMealInputSchema,
   UserProfileSchema,
+  VERIFIED_AI_PROVIDER_ROUTES,
   WeightLogSchema,
+  getAppDisclosedAiProviderRoute,
+  getVerifiedAiProviderRoute,
+  isAppDisclosedAiProviderRouteId,
+  isVerifiedAiProviderRouteId,
 } from '../index.js';
 
 describe('Zod schemas and contracts', () => {
@@ -303,5 +309,28 @@ describe('Zod schemas and contracts', () => {
     ).toThrow();
 
     expect(FOOD_ANALYSIS_JSON_SCHEMA.properties.items.maxItems).toBe(20);
+  });
+
+  it('keeps app-disclosed AI provider routes aligned with CURRENT_AI_DISCLOSURE_VERSION and excludes google_gemini_api from app disclosure', () => {
+    expect(isVerifiedAiProviderRouteId('openrouter_qwen3_vl_235b')).toBe(true);
+    expect(isVerifiedAiProviderRouteId('google_gemini_api')).toBe(true);
+    expect(getVerifiedAiProviderRoute('google_gemini_api')?.hasVerifiedAppDisclosure).toBe(false);
+    expect(getVerifiedAiProviderRoute('google_gemini_api')?.disclosureVersion).toBeNull();
+
+    expect(isAppDisclosedAiProviderRouteId('openrouter_qwen3_vl_235b')).toBe(true);
+    expect(getAppDisclosedAiProviderRoute('openrouter_qwen3_vl_235b')?.disclosureVersion).toBe(
+      CURRENT_AI_DISCLOSURE_VERSION
+    );
+
+    expect(isAppDisclosedAiProviderRouteId('google_gemini_api')).toBe(false);
+    expect(getAppDisclosedAiProviderRoute('google_gemini_api')).toBeNull();
+
+    for (const meta of Object.values(VERIFIED_AI_PROVIDER_ROUTES)) {
+      if (meta.hasVerifiedAppDisclosure) {
+        expect(meta.disclosureVersion).toBe(CURRENT_AI_DISCLOSURE_VERSION);
+      } else {
+        expect(meta.disclosureVersion).toBeNull();
+      }
+    }
   });
 });

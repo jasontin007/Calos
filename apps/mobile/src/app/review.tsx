@@ -15,7 +15,7 @@ import {
 import { useReducedMotion } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
@@ -44,6 +44,7 @@ import {
   type MealType,
   type QuickChipSelection,
 } from '@calos/shared';
+import { AiConsentModal } from '../components/AiConsentModal';
 import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../components/BentoEntrance';
@@ -54,7 +55,19 @@ import { MealDateTimePicker } from '../components/MealDateTimePicker';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import { generateUuidV4 } from '../db/client';
 import { createMeal } from '../db/repositories/mealsRepo';
-import { ApiClientError, analyzeRefine } from '../services/api-client';
+import {
+  ApiClientError,
+  analyzeRefine,
+  extractQuotaErrorScope,
+} from '../services/api-client';
+import {
+  getProviderDisplayName,
+  isAnyQuotaExhausted,
+} from '../services/ai-consent';
+import {
+  InFlightRequestGuard,
+  MAX_MANUAL_NOTE_LENGTH,
+} from '../services/capture-manual';
 import {
   applyChipDeltaToItems,
   initialQuickChipSelection,
@@ -191,7 +204,11 @@ function mapApiErrorToBannerKind(error: ApiClientError): StatusBannerKind {
     case 'TIMEOUT':
       return 'timeout';
     case 'QUOTA_EXCEEDED':
-      return 'quota_exceeded';
+      return extractQuotaErrorScope(error) === 'global'
+        ? 'global_quota_exceeded'
+        : 'quota_exceeded';
+    case 'CONSENT_MISMATCH':
+      return 'consent_mismatch';
     case 'RATE_LIMITED':
       return 'rate_limited';
     case 'PAYLOAD_TOO_LARGE':
@@ -211,6 +228,25 @@ export default function ReviewScreen() {
   const profile = useAppStore((s) => s.profile);
   const deviceId = useAppStore((s) => s.deviceId);
   const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const aiPrivacyConfig = useAppStore((s) => s.aiPrivacyConfig);
+  const hasValidAiConsent = useAppStore((s) => s.hasValidAiConsent);
+  const isAiAvailableForCurrentBackend = useAppStore(
+    (s) => s.isAiAvailableForCurrentBackend
+  );
+  const grantAiConsent = useAppStore((s) => s.grantAiConsent);
+  const revokeAiConsent = useAppStore((s) => s.revokeAiConsent);
+  const deviceQuotaExhaustedResetAt = useAppStore(
+    (s) => s.deviceQuotaExhaustedResetAt
+  );
+  const globalQuotaExhaustedResetAt = useAppStore(
+    (s) => s.globalQuotaExhaustedResetAt
+  );
+  const markDeviceQuotaExhausted = useAppStore(
+    (s) => s.markDeviceQuotaExhausted
+  );
+  const markGlobalQuotaExhausted = useAppStore(
+    (s) => s.markGlobalQuotaExhausted
+  );
   const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const showToast = useToastStore((s) => s.showToast);
@@ -240,14 +276,26 @@ export default function ReviewScreen() {
 
   const [refineInstruction, setRefineInstruction] = useState('');
   const [isRefining, setIsRefining] = useState(false);
+  const [consentModalVisible, setConsentModalVisible] = useState(false);
+  const [consentSubmitting, setConsentSubmitting] = useState(false);
+  const [noteExpanded, setNoteExpanded] = useState(false);
+  const refineGuardRef = useRef(new InFlightRequestGuard());
+  const quotaExhausted = isAnyQuotaExhausted(
+    deviceQuotaExhaustedResetAt,
+    globalQuotaExhaustedResetAt
+  );
   // Pre-refine snapshot for one-tap restore (UX Quick Wins #2).
   // Memory only; any manual edit invalidates it.
   const [refineSnapshot, setRefineSnapshot] =
     useState<ReviewSnapshot | null>(null);
   const invalidateSnapshot = useCallback(() => {
+    refineGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setIsRefining(false);
     setRefineSnapshot((prev) => (prev ? null : prev));
   }, []);
   const [isSaving, setIsSaving] = useState(false);
+  const saveLockRef = useRef(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<{
     kind: StatusBannerKind;
@@ -260,9 +308,21 @@ export default function ReviewScreen() {
   const locale = profile?.locale ?? 'zh-TW';
   const unitSystem = profile?.unitSystem ?? 'metric';
 
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        refineGuardRef.current.cancel();
+        setConsentSubmitting(false);
+        setIsRefining(false);
+        setConsentModalVisible(false);
+      };
+    }, [])
+  );
+
   // Cleanup temp photo & draft on iOS swipe-back unmount if not saved/discarded
   useEffect(() => {
     return () => {
+      refineGuardRef.current.cancel();
       if (!savedOrDiscardedRef.current) {
         const state = useReviewDraftStore.getState();
         void cleanupTempImage(state.tempPhotoUri);
@@ -270,6 +330,14 @@ export default function ReviewScreen() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!hasValidAiConsent) {
+      refineGuardRef.current.cancel();
+      setConsentSubmitting(false);
+      setIsRefining(false);
+    }
+  }, [hasValidAiConsent, apiBaseUrl]);
 
   // Sync local state if draft changes externally
   useEffect(() => {
@@ -458,6 +526,10 @@ export default function ReviewScreen() {
         style: 'destructive',
         onPress: () => {
           void (async () => {
+            refineGuardRef.current.cancel();
+            setConsentSubmitting(false);
+            setIsRefining(false);
+            setConsentModalVisible(false);
             savedOrDiscardedRef.current = true;
             await cleanupTempImage(draft.tempPhotoUri);
             draft.clearDraft();
@@ -504,166 +576,298 @@ export default function ReviewScreen() {
     ]);
   }, [locale, invalidateSnapshot]);
 
-  const handleRefine = useCallback(async () => {
-    if (!deviceId || isRefining) {
-      return;
-    }
-    const instruction = refineInstruction.trim();
-    if (!instruction) {
-      return;
-    }
+  const executeRefine = useCallback(
+    async (existingPendingSeq?: number) => {
+      const latest = useAppStore.getState();
+      if (
+        !latest.deviceId ||
+        isRefining ||
+        isAnyQuotaExhausted(
+          latest.deviceQuotaExhaustedResetAt,
+          latest.globalQuotaExhaustedResetAt
+        ) ||
+        !latest.hasValidAiConsent
+      ) {
+        return;
+      }
+      const instruction = refineInstruction.trim();
+      if (!instruction) {
+        return;
+      }
 
-    setBannerError(null);
-    setIsRefining(true);
+      const started = refineGuardRef.current.begin(existingPendingSeq);
+      if (!started) {
+        return;
+      }
+      const { seq, signal } = started;
+      setBannerError(null);
+      setIsRefining(true);
 
-    // Capture the pre-refine version; only kept if refine succeeds.
-    const snapshot = createReviewSnapshot({
+      // Capture the pre-refine version; only kept if refine succeeds.
+      const snapshot = createReviewSnapshot({
+        mealTitle,
+        mealType,
+        aiConfidence,
+        aiCategory,
+        aiAssumption,
+        items,
+        chipSelection,
+        rememberedGroups,
+        totalCalories: totals.totalCalories,
+      });
+
+      try {
+        const currentAnalysisSourceKind =
+          draft.sourceType === 'photo_label' ||
+          draft.sourceType === 'photo_food' ||
+          draft.sourceType === 'text_ai'
+            ? draft.sourceType
+            : 'text_ai';
+
+        const currentMealPayload: FoodAnalysisResponse = {
+          resultType: 'food',
+          status: 'ok',
+          sourceKind: currentAnalysisSourceKind,
+          mealTitle:
+            mealTitle.trim() ||
+            (locale === 'zh-TW' ? '我的餐點' : 'My Meal'),
+          suggestedMealType: mealType,
+          confidence: aiConfidence ?? 'medium',
+          category: aiCategory,
+          assumption: aiAssumption ?? undefined,
+          items: applyChipDeltaToItems(items, chipDelta).map((item) => {
+            const scaled = computeScaledItemValues(item);
+            return {
+              name: item.name.trim() || 'Food',
+              portionLabel:
+                item.portionLabel.trim() ||
+                (locale === 'zh-TW' ? '1 份' : '1 serving'),
+              estimatedGrams: scaled.estimatedGrams ?? 100,
+              calories: scaled.calories,
+              proteinG: scaled.proteinG,
+              carbsG: scaled.carbsG,
+              fatG: scaled.fatG,
+              sugarG: scaled.sugarG,
+              sodiumMg: scaled.sodiumMg,
+            };
+          }),
+          totalCalories: totals.totalCalories,
+          totalProteinG: totals.totalProteinG,
+          totalCarbsG: totals.totalCarbsG,
+          totalFatG: totals.totalFatG,
+          totalSugarG: totals.totalSugarG,
+          totalSodiumMg: totals.totalSodiumMg,
+        };
+
+        const liveBeforeFetch = useAppStore.getState();
+        if (
+          !refineGuardRef.current.isCurrent(seq) ||
+          !liveBeforeFetch.hasValidAiConsent
+        ) {
+          return;
+        }
+
+        const refined = await analyzeRefine(
+          {
+            apiBaseUrl: liveBeforeFetch.apiBaseUrl,
+            deviceId: liveBeforeFetch.deviceId!,
+            aiConsentGranted: liveBeforeFetch.hasValidAiConsent,
+            aiProviderRouteId: liveBeforeFetch.aiPrivacyConfig.providerRouteId,
+            aiDisclosureVersion:
+              liveBeforeFetch.aiPrivacyConfig.disclosureVersion,
+            signal,
+          },
+          {
+            currentMeal: currentMealPayload,
+            instruction,
+            imageBase64: draft.aiImageBase64 ?? undefined,
+            mimeType: draft.aiImageBase64
+              ? (draft.aiImageMimeType ?? 'image/jpeg')
+              : undefined,
+            locale,
+          }
+        );
+
+        if (
+          !refineGuardRef.current.isCurrent(seq) ||
+          !useAppStore.getState().hasValidAiConsent
+        ) {
+          return;
+        }
+
+        if (refined.status === 'not_food' || refined.status === 'unclear') {
+          setBannerError({
+            kind: refined.status,
+            detail: refined.notes ?? null,
+          });
+          return;
+        }
+
+        setMealTitle(refined.mealTitle);
+        setMealType(refined.suggestedMealType);
+        setAiConfidence(refined.confidence);
+        setAiCategory(refined.category);
+        setAiAssumption(refined.assumption ?? null);
+        chipTouchedRef.current = true;
+        setChipSelection(defaultQuickChipSelection(refined.category, null));
+        setRememberedGroups([]);
+        setItems(
+          refined.items.map((it, idx) => ({
+            name: it.name,
+            portionLabel: it.portionLabel,
+            estimatedGrams: it.estimatedGrams,
+            quantityMultiplier: 1,
+            baseCalories: it.calories,
+            baseProteinG: it.proteinG,
+            baseCarbsG: it.carbsG,
+            baseFatG: it.fatG,
+            baseSugarG: it.sugarG,
+            baseSodiumMg: it.sodiumMg,
+            sortOrder: idx,
+          }))
+        );
+        setRefineInstruction('');
+        setRefineSnapshot(snapshot);
+        hapticSuccess();
+        showToast({
+          message: t('review.refinedToast'),
+          tone: 'success',
+          durationMs: 2000,
+        });
+      } catch (error) {
+        if (!refineGuardRef.current.isCurrent(seq)) {
+          return;
+        }
+        if (error instanceof ApiClientError) {
+          if (error.code === 'CONSENT_REQUIRED') {
+            setConsentModalVisible(true);
+            return;
+          }
+          if (error.code === 'CONSENT_MISMATCH') {
+            void revokeAiConsent();
+            setBannerError({ kind: 'consent_mismatch', detail: null });
+            return;
+          }
+          if (error.code === 'QUOTA_EXCEEDED') {
+            if (extractQuotaErrorScope(error) === 'global') {
+              markGlobalQuotaExhausted(error.resetAt);
+            } else {
+              markDeviceQuotaExhausted(error.resetAt);
+            }
+          }
+          const detail = error.resetAt
+            ? t('settings.quotaResetAt', { resetAt: error.resetAt })
+            : null;
+          setBannerError({
+            kind: mapApiErrorToBannerKind(error),
+            detail,
+          });
+        } else {
+          setBannerError({ kind: 'server_error' });
+        }
+      } finally {
+        if (refineGuardRef.current.isCurrent(seq)) {
+          refineGuardRef.current.finish(seq);
+          setIsRefining(false);
+        }
+      }
+    },
+    [
+      isRefining,
+      refineInstruction,
+      draft.sourceType,
+      draft.aiImageBase64,
+      draft.aiImageMimeType,
       mealTitle,
       mealType,
       aiConfidence,
       aiCategory,
       aiAssumption,
-      items,
+      chipDelta,
       chipSelection,
       rememberedGroups,
-      totalCalories: totals.totalCalories,
-    });
+      items,
+      totals,
+      locale,
+      revokeAiConsent,
+      markDeviceQuotaExhausted,
+      markGlobalQuotaExhausted,
+      showToast,
+      t,
+    ]
+  );
 
-    try {
-      const currentAnalysisSourceKind =
-        draft.sourceType === 'photo_label' ||
-        draft.sourceType === 'photo_food' ||
-        draft.sourceType === 'text_ai'
-          ? draft.sourceType
-          : 'text_ai';
-
-      const currentMealPayload: FoodAnalysisResponse = {
-        resultType: 'food',
-        status: 'ok',
-        sourceKind: currentAnalysisSourceKind,
-        mealTitle:
-          mealTitle.trim() ||
-          (locale === 'zh-TW' ? '我的餐點' : 'My Meal'),
-        suggestedMealType: mealType,
-        confidence: aiConfidence ?? 'medium',
-        category: aiCategory,
-        assumption: aiAssumption ?? undefined,
-        items: applyChipDeltaToItems(items, chipDelta).map((item) => {
-          const scaled = computeScaledItemValues(item);
-          return {
-            name: item.name.trim() || 'Food',
-            portionLabel:
-              item.portionLabel.trim() ||
-              (locale === 'zh-TW' ? '1 份' : '1 serving'),
-            estimatedGrams: scaled.estimatedGrams ?? 100,
-            calories: scaled.calories,
-            proteinG: scaled.proteinG,
-            carbsG: scaled.carbsG,
-            fatG: scaled.fatG,
-            sugarG: scaled.sugarG,
-            sodiumMg: scaled.sodiumMg,
-          };
-        }),
-        totalCalories: totals.totalCalories,
-        totalProteinG: totals.totalProteinG,
-        totalCarbsG: totals.totalCarbsG,
-        totalFatG: totals.totalFatG,
-        totalSugarG: totals.totalSugarG,
-        totalSodiumMg: totals.totalSodiumMg,
-      };
-
-      const refined = await analyzeRefine(
-        { apiBaseUrl, deviceId },
-        {
-          currentMeal: currentMealPayload,
-          instruction,
-          imageBase64: draft.aiImageBase64 ?? undefined,
-          mimeType: draft.aiImageBase64
-            ? (draft.aiImageMimeType ?? 'image/jpeg')
-            : undefined,
-          locale,
-        }
-      );
-
-      if (refined.status === 'not_food' || refined.status === 'unclear') {
-        setBannerError({
-          kind: refined.status,
-          detail: refined.notes ?? null,
-        });
-        return;
-      }
-
-      setMealTitle(refined.mealTitle);
-      setMealType(refined.suggestedMealType);
-      setAiConfidence(refined.confidence);
-      setAiCategory(refined.category);
-      setAiAssumption(refined.assumption ?? null);
-      // Refined values already include the chip adjustment, so reset to
-      // baseline chips to avoid counting the delta twice. Mark touched so
-      // the preference loader does not re-apply remembered chips on top.
-      chipTouchedRef.current = true;
-      setChipSelection(defaultQuickChipSelection(refined.category, null));
-      setRememberedGroups([]);
-      setItems(
-        refined.items.map((it, idx) => ({
-          name: it.name,
-          portionLabel: it.portionLabel,
-          estimatedGrams: it.estimatedGrams,
-          quantityMultiplier: 1,
-          baseCalories: it.calories,
-          baseProteinG: it.proteinG,
-          baseCarbsG: it.carbsG,
-          baseFatG: it.fatG,
-          baseSugarG: it.sugarG,
-          baseSodiumMg: it.sodiumMg,
-          sortOrder: idx,
-        }))
-      );
-      setRefineInstruction('');
-      setRefineSnapshot(snapshot);
-      hapticSuccess();
-      showToast({
-        message: t('review.refinedToast'),
-        tone: 'success',
-        durationMs: 2000,
-      });
-    } catch (error) {
-      if (error instanceof ApiClientError) {
-        const detail = error.resetAt
-          ? t('settings.quotaResetAt', { resetAt: error.resetAt })
-          : null;
-        setBannerError({
-          kind: mapApiErrorToBannerKind(error),
-          detail,
-        });
-      } else {
-        setBannerError({ kind: 'server_error' });
-      }
-    } finally {
-      setIsRefining(false);
+  const handleRefine = useCallback(() => {
+    if (!deviceId || isRefining || quotaExhausted) {
+      return;
     }
+    if (refineInstruction.trim().length === 0) {
+      return;
+    }
+    if (!hasValidAiConsent) {
+      setConsentModalVisible(true);
+      return;
+    }
+    void executeRefine();
   }, [
     deviceId,
     isRefining,
+    quotaExhausted,
     refineInstruction,
-    draft.sourceType,
-    draft.aiImageBase64,
-    draft.aiImageMimeType,
-    mealTitle,
-    mealType,
-    aiConfidence,
-    aiCategory,
-    aiAssumption,
-    chipDelta,
-    chipSelection,
-    rememberedGroups,
-    items,
-    totals,
-    apiBaseUrl,
-    locale,
-    showToast,
-    t,
+    hasValidAiConsent,
+    executeRefine,
   ]);
+
+  const handleConsentAgree = useCallback(async () => {
+    if (refineGuardRef.current.isConsentWriteInFlight()) {
+      return;
+    }
+    setConsentSubmitting(true);
+    let grantFailedWhileActive = false;
+    try {
+      const approved = await refineGuardRef.current.runConsentThenAction({
+        grantConsent: async (opts) => {
+          const ok = await grantAiConsent(opts);
+          if (!ok && !opts?.signal?.aborted) {
+            grantFailedWhileActive = true;
+          }
+          return ok;
+        },
+        isStillAllowed: () => {
+          const latest = useAppStore.getState();
+          return (
+            latest.hasValidAiConsent &&
+            !isAnyQuotaExhausted(
+              latest.deviceQuotaExhaustedResetAt,
+              latest.globalQuotaExhaustedResetAt
+            )
+          );
+        },
+        onApproved: async (pendingSeq) => {
+          setConsentModalVisible(false);
+          await executeRefine(pendingSeq);
+        },
+      });
+      if (!approved && grantFailedWhileActive) {
+        setConsentModalVisible(false);
+        showToast({
+          message: t('errors.generic'),
+          tone: 'warning',
+          durationMs: 2800,
+        });
+      }
+    } finally {
+      setConsentSubmitting(false);
+    }
+  }, [grantAiConsent, executeRefine, showToast, t]);
+
+  const handleConsentDismiss = useCallback(() => {
+    refineGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setConsentModalVisible(false);
+  }, []);
+
+  const providerDisplayName = getProviderDisplayName(aiPrivacyConfig, locale);
 
   const handleRestoreSnapshot = useCallback(() => {
     if (!refineSnapshot) {
@@ -697,7 +901,7 @@ export default function ReviewScreen() {
   }, [refineSnapshot, showToast, t]);
 
   const handleSaveMeal = useCallback(async () => {
-    if (!db || isSaving) {
+    if (!db || isSaving || saveLockRef.current) {
       return;
     }
 
@@ -739,6 +943,10 @@ export default function ReviewScreen() {
       sanitizedItems[0]?.name ||
       (locale === 'zh-TW' ? '餐點紀錄' : 'Meal');
 
+    saveLockRef.current = true;
+    refineGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setConsentModalVisible(false);
     setIsSaving(true);
     setValidationError(null);
 
@@ -793,6 +1001,7 @@ export default function ReviewScreen() {
     } catch {
       setValidationError(t('errors.generic'));
     } finally {
+      saveLockRef.current = false;
       setIsSaving(false);
     }
   }, [
@@ -1060,7 +1269,20 @@ export default function ReviewScreen() {
               <StatusBanner
                 kind={bannerError.kind}
                 detail={bannerError.detail}
-                onRetry={() => void handleRefine()}
+                canRetry={
+                  !quotaExhausted &&
+                  hasValidAiConsent &&
+                  !isRefining &&
+                  refineInstruction.trim().length > 0
+                }
+                onRetry={
+                  !quotaExhausted &&
+                  hasValidAiConsent &&
+                  !isRefining &&
+                  refineInstruction.trim().length > 0
+                    ? () => void executeRefine()
+                    : undefined
+                }
                 onDismiss={() => setBannerError(null)}
               />
             )}
@@ -1566,6 +1788,54 @@ export default function ReviewScreen() {
                     );
                   })}
                 </View>
+
+                <View style={styles.noteHeaderRow}>
+                  <Text style={[styles.label, { color: colors.textSecondary }]}>
+                    {t('review.noteLabel')}
+                  </Text>
+                  {(userNote.length > 100 || userNote.includes('\n')) && (
+                    <Pressable
+                      onPress={() => {
+                        hapticSelection();
+                        setNoteExpanded((prev) => !prev);
+                      }}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[
+                          styles.noteToggleText,
+                          { color: colors.brandPrimary },
+                        ]}
+                      >
+                        {noteExpanded
+                          ? t('review.noteCollapse')
+                          : t('review.noteExpand')}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+                <TextInput
+                  value={userNote}
+                  onChangeText={(text) => {
+                    invalidateSnapshot();
+                    setUserNote(text);
+                  }}
+                  placeholder={t('review.notePlaceholder')}
+                  placeholderTextColor={colors.textSecondary}
+                  multiline
+                  maxLength={MAX_MANUAL_NOTE_LENGTH}
+                  textAlignVertical="top"
+                  style={[
+                    styles.titleInput,
+                    styles.noteTextArea,
+                    noteExpanded && styles.noteTextAreaExpanded,
+                    {
+                      backgroundColor: colors.glassInner,
+                      color: colors.textPrimary,
+                      borderColor: colors.glassBorder,
+                    },
+                  ]}
+                />
               </GlassCard>
             </BentoEntrance>
 
@@ -1641,13 +1911,21 @@ export default function ReviewScreen() {
             ]}
           >
             {!draft.label && (
-            <View style={styles.refineRow}>
+            <>
+              <Text
+                style={[styles.refineDisclosureText, { color: colors.textSecondary }]}
+              >
+                {draft.aiImageBase64
+                  ? t('review.refinePhotoAttachNotice')
+                  : t('review.refineTextOnlyNotice')}
+              </Text>
+              <View style={styles.refineRow}>
               <TextInput
                 value={refineInstruction}
                 onChangeText={setRefineInstruction}
                 placeholder={t('review.refinePlaceholder')}
                 placeholderTextColor={colors.textSecondary}
-                editable={!isRefining}
+                editable={!isRefining && !quotaExhausted}
                 style={[
                   styles.refineInput,
                   {
@@ -1660,18 +1938,26 @@ export default function ReviewScreen() {
               <Pressable
                 onPress={() => {
                   hapticMedium();
-                  void handleRefine();
+                  handleRefine();
                 }}
-                disabled={isRefining || refineInstruction.trim().length === 0}
+                disabled={
+                  isRefining ||
+                  quotaExhausted ||
+                  refineInstruction.trim().length === 0
+                }
                 style={({ pressed }) => [
                   styles.refineBtn,
                   {
                     backgroundColor:
-                      refineInstruction.trim().length > 0 && !isRefining
+                      refineInstruction.trim().length > 0 &&
+                      !isRefining &&
+                      !quotaExhausted
                         ? colors.brandPrimarySoft
                         : colors.glassInner,
                     borderColor:
-                      refineInstruction.trim().length > 0 && !isRefining
+                      refineInstruction.trim().length > 0 &&
+                      !isRefining &&
+                      !quotaExhausted
                         ? colors.brandPrimary
                         : colors.glassBorder,
                     opacity: pressed ? 0.85 : 1,
@@ -1696,6 +1982,7 @@ export default function ReviewScreen() {
                 )}
               </Pressable>
             </View>
+            </>
             )}
 
             {validationError && (
@@ -1769,6 +2056,17 @@ export default function ReviewScreen() {
           />
         )}
       </SafeAreaView>
+
+      <AiConsentModal
+        visible={consentModalVisible}
+        providerName={providerDisplayName}
+        providerRouteId={aiPrivacyConfig.providerRouteId}
+        isVerifiedConfig={isAiAvailableForCurrentBackend}
+        isSubmitting={consentSubmitting}
+        onAgree={handleConsentAgree}
+        onManual={handleConsentDismiss}
+        onDismiss={handleConsentDismiss}
+      />
     </View>
   );
 }
@@ -1969,6 +2267,27 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
+  noteHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: SPACING.xs,
+  },
+  noteToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  noteTextArea: {
+    fontWeight: '400',
+    fontSize: 14,
+    lineHeight: 20,
+    minHeight: 68,
+    maxHeight: 120,
+  },
+  noteTextAreaExpanded: {
+    minHeight: 160,
+    maxHeight: 320,
+  },
   dateTimeGrid: {
     flexDirection: 'row',
     gap: SPACING.sm,
@@ -2059,6 +2378,10 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     padding: SPACING.md,
     gap: SPACING.sm,
+  },
+  refineDisclosureText: {
+    fontSize: 11,
+    lineHeight: 16,
   },
   refineRow: {
     flexDirection: 'row',

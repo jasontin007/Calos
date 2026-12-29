@@ -403,6 +403,7 @@ describe('analyzeLabel api client', () => {
       {
         apiBaseUrl: 'http://localhost:8787',
         deviceId: 'device-1',
+        aiConsentGranted: true,
         fetchFn: fetchFn as typeof fetch,
       },
       { imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', locale: 'zh-TW' }

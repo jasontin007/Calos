@@ -1,3 +1,4 @@
+export * from './schemas/ai-privacy.js';
 export * from './schemas/analysis.js';
 export * from './schemas/meal.js';
 export * from './schemas/profile.js';

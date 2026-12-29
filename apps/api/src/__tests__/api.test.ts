@@ -668,7 +668,11 @@ describe('Calos Hono API (@calos/api)', () => {
 
     it('enforces per-IP burst rate limit with 429 RATE_LIMITED', async () => {
       const app = createApp();
-      const env = makeTestEnv({ DAILY_QUOTA: '100', IP_BURST_LIMIT: '3' });
+      const env = makeTestEnv({
+        DAILY_QUOTA: '100',
+        IP_BURST_LIMIT: '3',
+        TRUSTED_PROXY_MODE: 'cloudflare',
+      });
 
       for (let i = 0; i < 3; i++) {
         const res = await app.fetch(

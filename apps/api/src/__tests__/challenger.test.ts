@@ -273,11 +273,11 @@ describe('Calos API empirical challenger probes', () => {
     expect(textParsed.totalCalories).toBe(0);
   });
 
-  it('enforces exact 30/day device quota under concurrent requests and rejects 31st+ with 429 QUOTA_EXCEEDED and resetAt', async () => {
+  it('hard-caps device quota at 10/day even when legacy DAILY_QUOTA=30 is set under concurrent requests and rejects 11th+ with 429 QUOTA_EXCEEDED and resetAt', async () => {
     const app = createApp();
     const env = makeEnv({ DAILY_QUOTA: '30', IP_BURST_LIMIT: '100' });
 
-    const requests = Array.from({ length: 35 }, (_, idx) =>
+    const requests = Array.from({ length: 15 }, (_, idx) =>
       app.request(
         '/api/v1/analyze/text',
         {
@@ -298,7 +298,7 @@ describe('Calos API empirical challenger probes', () => {
     const okCount = statuses.filter((s) => s === 200).length;
     const quotaExceeded = responses.filter((r) => r.status === 429);
 
-    expect(okCount).toBe(30);
+    expect(okCount).toBe(10);
     expect(quotaExceeded).toHaveLength(5);
 
     const expectedResetAt = getNextUtcMidnightIso(new Date());
@@ -310,13 +310,13 @@ describe('Calos API empirical challenger probes', () => {
         };
       };
       expect(err.error.code).toBe('QUOTA_EXCEEDED');
-      expect(err.error.details.dailyLimit).toBe(30);
-      expect(err.error.details.used).toBe(30);
+      expect(err.error.details.dailyLimit).toBe(10);
+      expect(err.error.details.used).toBe(10);
       expect(err.error.details.remaining).toBe(0);
       expect(err.error.details.resetAt).toBe(expectedResetAt);
     }
 
-    // Quota endpoint reflects 30/30 used without incrementing
+    // Quota endpoint reflects 10/10 used without incrementing
     const quotaRes = await app.request(
       '/api/v1/quota',
       { headers: { 'X-Device-Id': DEVICE_A } },
@@ -324,7 +324,7 @@ describe('Calos API empirical challenger probes', () => {
     );
     expect(quotaRes.status).toBe(200);
     const quotaBody = QuotaResponseSchema.parse(await quotaRes.json());
-    expect(quotaBody.used).toBe(30);
+    expect(quotaBody.used).toBe(10);
     expect(quotaBody.remaining).toBe(0);
 
     // Separate device still has full quota
@@ -351,12 +351,16 @@ describe('Calos API empirical challenger probes', () => {
     const afterMidnight = new Date('2026-12-16T00:00:00.500Z');
     const dateKey = getUtcDateKey(beforeMidnight);
 
-    // Corrupted / negative KV values fall back cleanly to 0
+    // Corrupted / negative KV values fail closed instead of resetting to 0
     store.set(`quota:${dateKey}:${DEVICE_A}`, { value: 'not-a-number' });
-    expect((await kvStore.getDeviceQuota(DEVICE_A, 30, beforeMidnight)).used).toBe(0);
+    await expect(
+      kvStore.getDeviceQuota(DEVICE_A, 10, beforeMidnight)
+    ).rejects.toThrow(/Corrupt KV quota counter/i);
 
     store.set(`quota:${dateKey}:${DEVICE_A}`, { value: '-12' });
-    expect((await kvStore.getDeviceQuota(DEVICE_A, 30, beforeMidnight)).used).toBe(0);
+    await expect(
+      kvStore.getDeviceQuota(DEVICE_A, 10, beforeMidnight)
+    ).rejects.toThrow(/Corrupt KV quota counter/i);
 
     // Stored value exceeding dailyLimit clamps remaining to 0 and denies increment
     store.set(`quota:${dateKey}:${DEVICE_A}`, { value: '35' });

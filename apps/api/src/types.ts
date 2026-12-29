@@ -1,6 +1,16 @@
+import {
+  CURRENT_AI_DISCLOSURE_VERSION,
+  DEFAULT_DAILY_QUOTA,
+  MAX_DEVICE_DAILY_QUOTA,
+  OPENROUTER_DISCLOSED_MODEL,
+  isOpenRouterUrl,
+  type VerifiedAiProviderRouteId,
+} from '@calos/shared';
+
 export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 export type AiProviderSetting = 'auto' | 'gemini' | 'openai_compatible' | 'mock';
 export type AiMode = 'gemini' | 'openai_compatible' | 'mock';
+export type TrustedProxyMode = 'none' | 'cloudflare' | 'cloud_run';
 
 export interface AppBindings {
   AI_PROVIDER?: string;
@@ -13,7 +23,14 @@ export interface AppBindings {
   MOCK_AI?: string;
   MOCK_DELAY_MS?: string;
   DAILY_QUOTA?: string;
+  GLOBAL_DAILY_QUOTA?: string;
   IP_BURST_LIMIT?: string;
+  TRUSTED_PROXY_MODE?: string;
+  QUOTA_REDIS_REST_URL?: string;
+  QUOTA_REDIS_REST_TOKEN?: string;
+  QUOTA_STATE_FILE?: string;
+  AI_ACCOUNT_TERMS_VERIFIED?: string;
+  AI_DISCLOSURE_VERSION?: string;
   PORT?: string;
   QUOTA_KV?: KVNamespace;
 }
@@ -22,12 +39,14 @@ export interface AppVariables {
   parsedBody?: unknown;
   deviceId?: string;
   clientIp?: string;
+  remoteAddress?: string;
 }
 
 export interface ResolvedEnv {
   mode: AiMode;
   aiProvider: AiProviderSetting;
   isMock: boolean;
+  isPaidAi: boolean;
   model: string;
   geminiApiKey: string | undefined;
   geminiModel: string;
@@ -37,7 +56,15 @@ export interface ResolvedEnv {
   openaiModel: string;
   mockDelayMs: number;
   dailyQuota: number;
+  globalDailyQuota: number | null;
   ipBurstLimit: number;
+  trustedProxyMode: TrustedProxyMode;
+  quotaRedisRestUrl: string | undefined;
+  quotaRedisRestToken: string | undefined;
+  quotaStateFile: string | undefined;
+  aiAccountTermsVerified: boolean;
+  expectedDisclosureVersion: string;
+  verifiedPaidRouteId: VerifiedAiProviderRouteId | null;
 }
 
 const VALID_THINKING_LEVELS: ReadonlySet<ThinkingLevel> = new Set([
@@ -55,10 +82,24 @@ const VALID_AI_PROVIDERS: ReadonlySet<AiProviderSetting> = new Set([
   'mock',
 ]);
 
+const VALID_TRUSTED_PROXY_MODES: ReadonlySet<TrustedProxyMode> = new Set([
+  'none',
+  'cloudflare',
+  'cloud_run',
+]);
+
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseOptionalPositiveInt(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
@@ -120,10 +161,34 @@ export function resolveEnv(env?: Partial<AppBindings>): ResolvedEnv {
   const thinkingLevel: ThinkingLevel =
     rawThinking && VALID_THINKING_LEVELS.has(rawThinking) ? rawThinking : 'low';
 
+  const rawProxyMode = env?.TRUSTED_PROXY_MODE?.trim().toLowerCase() as
+    | TrustedProxyMode
+    | undefined;
+  const trustedProxyMode: TrustedProxyMode =
+    rawProxyMode && VALID_TRUSTED_PROXY_MODES.has(rawProxyMode) ? rawProxyMode : 'none';
+
+  const isPaidAi =
+    mode === 'gemini' || (mode === 'openai_compatible' && !isLocalhostUrl(openaiBaseUrl));
+
+  let verifiedPaidRouteId: VerifiedAiProviderRouteId | null = null;
+  if (mode === 'gemini') {
+    verifiedPaidRouteId = 'google_gemini_api';
+  } else if (
+    mode === 'openai_compatible' &&
+    isOpenRouterUrl(openaiBaseUrl) &&
+    openaiModel === OPENROUTER_DISCLOSED_MODEL
+  ) {
+    verifiedPaidRouteId = 'openrouter_qwen3_vl_235b';
+  }
+
+  const parsedDailyQuota = parsePositiveInt(env?.DAILY_QUOTA, DEFAULT_DAILY_QUOTA);
+  const dailyQuota = Math.min(parsedDailyQuota, MAX_DEVICE_DAILY_QUOTA);
+
   return {
     mode,
     aiProvider,
     isMock: mode === 'mock',
+    isPaidAi,
     model: mode === 'openai_compatible' ? openaiModel : geminiModel,
     geminiApiKey,
     geminiModel,
@@ -132,8 +197,20 @@ export function resolveEnv(env?: Partial<AppBindings>): ResolvedEnv {
     openaiApiKey,
     openaiModel,
     mockDelayMs: parseNonNegativeInt(env?.MOCK_DELAY_MS, 600),
-    dailyQuota: parsePositiveInt(env?.DAILY_QUOTA, 30),
+    dailyQuota,
+    globalDailyQuota: parseOptionalPositiveInt(env?.GLOBAL_DAILY_QUOTA),
     ipBurstLimit: parsePositiveInt(env?.IP_BURST_LIMIT, 15),
+    trustedProxyMode,
+    quotaRedisRestUrl: env?.QUOTA_REDIS_REST_URL?.trim() || undefined,
+    quotaRedisRestToken: env?.QUOTA_REDIS_REST_TOKEN?.trim() || undefined,
+    quotaStateFile: env?.QUOTA_STATE_FILE?.trim() || undefined,
+    aiAccountTermsVerified:
+      env?.AI_ACCOUNT_TERMS_VERIFIED?.trim().toLowerCase() === 'true',
+    expectedDisclosureVersion:
+      env?.AI_DISCLOSURE_VERSION !== undefined
+        ? env.AI_DISCLOSURE_VERSION.trim()
+        : CURRENT_AI_DISCLOSURE_VERSION,
+    verifiedPaidRouteId,
   };
 }
 

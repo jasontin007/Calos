@@ -177,20 +177,42 @@ export async function getAppMeta(
   return row ? row.value : null;
 }
 
+const UPSERT_APP_META_SQL = `INSERT INTO app_meta (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value;`;
+const DELETE_APP_META_SQL = 'DELETE FROM app_meta WHERE key = ?;';
+const DELETE_APP_META_IF_VALUE_SQL =
+  'DELETE FROM app_meta WHERE key = ? AND value = ?;';
+
 export async function setAppMeta(
   db: DbClient,
   key: string,
   value: string
 ): Promise<void> {
-  await db.runAsync(
-    `INSERT INTO app_meta (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
-    [key, value]
-  );
+  await db.runAsync(UPSERT_APP_META_SQL, [key, value]);
+}
+
+export function setAppMetaSync(
+  db: DbClient,
+  key: string,
+  value: string
+): void {
+  db.runSync(UPSERT_APP_META_SQL, [key, value]);
 }
 
 export async function deleteAppMeta(db: DbClient, key: string): Promise<void> {
-  await db.runAsync('DELETE FROM app_meta WHERE key = ?;', [key]);
+  await db.runAsync(DELETE_APP_META_SQL, [key]);
+}
+
+export function deleteAppMetaSync(db: DbClient, key: string): void {
+  db.runSync(DELETE_APP_META_SQL, [key]);
+}
+
+export function deleteAppMetaIfValueSync(
+  db: DbClient,
+  key: string,
+  expectedValue: string
+): void {
+  db.runSync(DELETE_APP_META_IF_VALUE_SQL, [key, expectedValue]);
 }
 
 export async function getOrCreateDeviceId(db: DbClient): Promise<string> {

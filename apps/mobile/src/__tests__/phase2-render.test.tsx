@@ -78,6 +78,16 @@ vi.mock('react-native', () => {
     Pressable: createPrimitive('button', 'Pressable'),
     ScrollView: createPrimitive('div', 'ScrollView'),
     KeyboardAvoidingView: createPrimitive('div', 'KeyboardAvoidingView'),
+    Modal: ({
+      visible,
+      children,
+    }: {
+      visible?: boolean;
+      children?: React.ReactNode;
+    }) =>
+      visible
+        ? React.createElement('div', { 'data-rn': 'Modal' }, children)
+        : null,
     TextInput: ({
       value,
       placeholder,
@@ -153,6 +163,9 @@ vi.mock('expo-router', () => ({
     replace: vi.fn(),
     back: vi.fn(),
   }),
+  useFocusEffect: (cb: () => void) => {
+    React.useEffect(() => cb(), [cb]);
+  },
 }));
 
 vi.mock('expo-camera', () => ({
@@ -232,6 +245,7 @@ vi.mock('lucide-react-native', () => {
     ChevronDown: createIcon('ChevronDown'),
     ChevronLeft: createIcon('ChevronLeft'),
     ChevronRight: createIcon('ChevronRight'),
+    ChevronUp: createIcon('ChevronUp'),
     Clock: createIcon('Clock'),
     Image: createIcon('Image'),
     Minus: createIcon('Minus'),
@@ -241,6 +255,8 @@ vi.mock('lucide-react-native', () => {
     RefreshCw: createIcon('RefreshCw'),
     RotateCcw: createIcon('RotateCcw'),
     ScanBarcode: createIcon('ScanBarcode'),
+    ShieldAlert: createIcon('ShieldAlert'),
+    ShieldCheck: createIcon('ShieldCheck'),
     Sparkles: createIcon('Sparkles'),
     Trash2: createIcon('Trash2'),
     WifiOff: createIcon('WifiOff'),

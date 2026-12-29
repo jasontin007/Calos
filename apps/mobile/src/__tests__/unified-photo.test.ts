@@ -17,6 +17,7 @@ function fetchReturning(body: unknown): typeof fetch {
 const config = (body: unknown) => ({
   apiBaseUrl: 'http://localhost:8787',
   deviceId: 'device-1',
+  aiConsentGranted: true,
   fetchFn: fetchReturning(body),
 });
 const payload = {

@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+/** Default per-device daily AI quota shared across photo, label, text, and refine. */
+export const DEFAULT_DAILY_QUOTA = 10;
+
+/** Hard upper cap for per-device daily AI quota during testing (legacy DAILY_QUOTA=30 cannot widen it). */
+export const MAX_DEVICE_DAILY_QUOTA = 10;
+
+export const AI_QUOTA_SHARED_MODES = ['photo', 'label', 'text', 'refine'] as const;
+
 export const LocaleSchema = z.enum(['zh-TW', 'en']);
 export type Locale = z.infer<typeof LocaleSchema>;
 
@@ -125,6 +133,10 @@ export const QuotaResponseSchema = z.object({
   used: z.number().int().nonnegative(),
   remaining: z.number().int().nonnegative(),
   resetAt: z.string(),
+  globalDailyLimit: z.number().int().positive().nullable().optional(),
+  globalUsed: z.number().int().nonnegative().optional(),
+  globalRemaining: z.number().int().nonnegative().optional(),
+  globalExhausted: z.boolean().optional(),
 });
 export type QuotaResponse = z.infer<typeof QuotaResponseSchema>;
 

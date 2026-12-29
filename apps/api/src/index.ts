@@ -1,11 +1,11 @@
-import { createApp } from './app.js';
-import { InMemoryQuotaStore, KvQuotaStore } from './middleware/rate-limit.js';
+import { createApp, createDefaultQuotaStoreResolver } from './app.js';
+import { InMemoryQuotaStore } from './middleware/rate-limit.js';
 import type { AppBindings } from './types.js';
 
 const fallbackQuotaStore = new InMemoryQuotaStore();
 
 const app = createApp({
-  getQuotaStore: (env) => (env.QUOTA_KV ? new KvQuotaStore(env.QUOTA_KV) : fallbackQuotaStore),
+  getQuotaStore: createDefaultQuotaStoreResolver(fallbackQuotaStore),
 });
 
 export default {

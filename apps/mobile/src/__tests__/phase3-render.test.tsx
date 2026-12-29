@@ -285,6 +285,7 @@ vi.mock('lucide-react-native', () => {
     Ruler: createIcon('Ruler'),
     Scale: createIcon('Scale'),
     Search: createIcon('Search'),
+    ShieldCheck: createIcon('ShieldCheck'),
     Sliders: createIcon('Sliders'),
     ScanBarcode: createIcon('ScanBarcode'),
     Sparkles: createIcon('Sparkles'),

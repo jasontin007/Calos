@@ -138,6 +138,10 @@ async function runStructuredInteraction<T>(params: {
       {
         signal: controller.signal,
         timeout_ms: timeoutMs,
+        // Disable SDK automatic retries so global daily quota is an exact hard
+        // cap on every actual outbound attempt to Gemini.
+        retries: { strategy: 'none' },
+        retry_codes: [],
       }
     );
 

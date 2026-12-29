@@ -1,4 +1,6 @@
 import {
+  OPENROUTER_PINNED_PROVIDER_ROUTING,
+  isOpenRouterUrl,
   type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
@@ -280,12 +282,6 @@ function extractConciseUpstreamMessage(status: number, bodyText: string): string
   return `Upstream HTTP ${status}: ${sanitizeUpstreamMessage(message)}`;
 }
 
-function isResponseFormatUnsupportedError(status: number, bodyText: string): boolean {
-  if (status !== 400) return false;
-  const lower = bodyText.toLowerCase();
-  return lower.includes('response_format') || lower.includes('json_object');
-}
-
 async function runChatCompletion<T>(params: {
   config: OpenAICompatibleParams;
   locale: Locale;
@@ -298,6 +294,7 @@ async function runChatCompletion<T>(params: {
   const fetchImpl = params.config.fetchFn ?? globalThis.fetch;
   const timeoutMs = params.config.timeoutMs ?? GEMINI_TIMEOUT_MS;
   const endpoint = `${params.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const isOpenRouter = isOpenRouterUrl(params.config.baseUrl);
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -306,7 +303,7 @@ async function runChatCompletion<T>(params: {
   if (apiKey) {
     headers['Authorization'] = `Bearer ${apiKey}`;
   }
-  if (params.config.baseUrl.toLowerCase().includes('openrouter.ai')) {
+  if (isOpenRouter) {
     headers['X-Title'] = 'Calos';
   }
 
@@ -319,32 +316,33 @@ async function runChatCompletion<T>(params: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  async function postCompletion(includeResponseFormat: boolean): Promise<Response> {
-    const body: Record<string, unknown> = {
-      model: params.config.model,
-      messages,
-      temperature: 0.2,
+  const body: Record<string, unknown> = {
+    model: params.config.model,
+    messages,
+    temperature: 0.2,
+    response_format: { type: 'json_object' },
+  };
+  if (isOpenRouter) {
+    // Restrict OpenRouter to disclosed ZDR, no-data-collection downstream
+    // providers with no unapproved fallbacks.
+    body.provider = {
+      only: [...OPENROUTER_PINNED_PROVIDER_ROUTING.only],
+      zdr: OPENROUTER_PINNED_PROVIDER_ROUTING.zdr,
+      data_collection: OPENROUTER_PINNED_PROVIDER_ROUTING.data_collection,
+      allow_fallbacks: OPENROUTER_PINNED_PROVIDER_ROUTING.allow_fallbacks,
     };
-    if (includeResponseFormat) {
-      body.response_format = { type: 'json_object' };
-    }
+  }
 
-    return fetchImpl(endpoint, {
+  try {
+    // Strictly single upstream attempt (no automatic format-error retry) so
+    // global daily quota is an exact hard cap on outbound AI attempts.
+    const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-  }
-
-  try {
-    let response = await postCompletion(true);
-    let responseText = await response.text();
-
-    if (!response.ok && isResponseFormatUnsupportedError(response.status, responseText)) {
-      response = await postCompletion(false);
-      responseText = await response.text();
-    }
+    const responseText = await response.text();
 
     if (!response.ok) {
       throw new ApiError(

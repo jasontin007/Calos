@@ -10,6 +10,7 @@ export interface DbRunResult {
 export interface DbClient {
   execAsync(sql: string): Promise<void>;
   runAsync(sql: string, params?: readonly SqlBindValue[]): Promise<DbRunResult>;
+  runSync(sql: string, params?: readonly SqlBindValue[]): DbRunResult;
   getFirstAsync<T = Record<string, unknown>>(
     sql: string,
     params?: readonly SqlBindValue[]
@@ -19,6 +20,8 @@ export interface DbClient {
     params?: readonly SqlBindValue[]
   ): Promise<T[]>;
   withTransactionAsync<T>(fn: () => Promise<T>): Promise<T>;
+  withTransactionSync<T>(fn: () => T): T;
+  isInTransactionSync?(): boolean;
 }
 
 export function generateUuidV4(): string {
@@ -61,6 +64,16 @@ export async function openExpoDb(dbName = 'calos.db'): Promise<DbClient> {
         changes: Number(result.changes ?? 0),
       };
     },
+    runSync(
+      sql: string,
+      params: readonly SqlBindValue[] = []
+    ): DbRunResult {
+      const result = nativeDb.runSync(sql, [...params]);
+      return {
+        lastInsertRowId: Number(result.lastInsertRowId ?? 0),
+        changes: Number(result.changes ?? 0),
+      };
+    },
     async getFirstAsync<T = Record<string, unknown>>(
       sql: string,
       params: readonly SqlBindValue[] = []
@@ -80,6 +93,21 @@ export async function openExpoDb(dbName = 'calos.db'): Promise<DbClient> {
         result = await fn();
       });
       return result;
+    },
+    withTransactionSync<T>(fn: () => T): T {
+      if (nativeDb.isInTransactionSync()) {
+        throw new Error(
+          'Cannot run an independent synchronous transaction while another SQLite transaction is active'
+        );
+      }
+      let result!: T;
+      nativeDb.withTransactionSync(() => {
+        result = fn();
+      });
+      return result;
+    },
+    isInTransactionSync(): boolean {
+      return nativeDb.isInTransactionSync();
     },
   };
 }

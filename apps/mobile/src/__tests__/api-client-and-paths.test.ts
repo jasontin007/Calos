@@ -191,13 +191,19 @@ describe('api-client error mapping and request helpers', () => {
     const quota = await fetchQuota({
       apiBaseUrl: 'http://127.0.0.1:8787',
       deviceId: 'dev-uuid-1',
+      aiConsentGranted: true,
       fetchFn: fetchMock,
     });
     expect(quota.remaining).toBe(28);
 
     await expect(
       analyzeText(
-        { apiBaseUrl: 'http://127.0.0.1:8787', deviceId: 'dev-uuid-1', fetchFn: fetchMock },
+        {
+          apiBaseUrl: 'http://127.0.0.1:8787',
+          deviceId: 'dev-uuid-1',
+          aiConsentGranted: true,
+          fetchFn: fetchMock,
+        },
         { text: 'chicken bento', locale: 'en' }
       )
     ).rejects.toMatchObject({

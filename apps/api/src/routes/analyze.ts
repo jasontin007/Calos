@@ -7,8 +7,11 @@ import {
 } from '@calos/shared';
 import { payloadGuard } from '../middleware/payload-guard.js';
 import {
+  assertPaidConsentHeaders,
+  assertPaidQuotaReady,
   ipBurstGuard,
   requireDeviceId,
+  type QuotaConsumeResult,
   type QuotaStore,
 } from '../middleware/rate-limit.js';
 import {
@@ -29,7 +32,7 @@ import {
   analyzeLabelPhotoWithOpenAICompatible,
   refineMealWithOpenAICompatible,
 } from '../services/openai-compatible.js';
-import { resolveEnv, type AppBindings, type AppVariables } from '../types.js';
+import { ApiError, resolveEnv, type AppBindings, type AppVariables } from '../types.js';
 
 type AnalyzeContext = Context<{
   Bindings: AppBindings;
@@ -42,17 +45,57 @@ export function createAnalyzeRoutes(getQuotaStore: (env: AppBindings) => QuotaSt
   const guard = [payloadGuard(), requireDeviceId(), ipBurstGuard(getQuotaStore)] as const;
 
   /**
-   * Shared daily device quota for every analyze mode (photo / label /
-   * text / refine all draw from the same 30/day pool).
+   * Shared daily device quota (default 10/day) and optional global daily hard
+   * cap for every analyze mode (photo / label / text / refine all draw from
+   * the same pool). Paid AI paths fail closed if GLOBAL_DAILY_QUOTA or a
+   * shared concurrency-safe store is missing or unavailable.
    * Returns a 429 response when exceeded, otherwise null.
    */
   async function checkQuota(c: AnalyzeContext) {
     const resolved = resolveEnv(c.env);
     const deviceId = c.get('deviceId')!;
     const store = getQuotaStore(c.env ?? {});
-    const quota = await store.checkAndIncrementDeviceQuota(deviceId, resolved.dailyQuota);
+    assertPaidQuotaReady(resolved, store);
+    assertPaidConsentHeaders(c, resolved);
+
+    let quota: QuotaConsumeResult;
+    try {
+      quota = await store.checkAndIncrementQuota(
+        deviceId,
+        resolved.dailyQuota,
+        resolved.globalDailyQuota
+      );
+    } catch {
+      throw new ApiError(
+        503,
+        'QUOTA_STORE_UNAVAILABLE',
+        'Shared quota service unavailable; request stopped safely'
+      );
+    }
 
     if (!quota.allowed) {
+      if (quota.deniedReason === 'global') {
+        return {
+          resolved,
+          exceeded: c.json(
+            {
+              error: {
+                code: 'GLOBAL_QUOTA_EXCEEDED',
+                message: 'Global daily AI analysis quota exceeded',
+                details: {
+                  scope: 'global',
+                  globalDailyLimit: quota.globalDailyLimit,
+                  globalUsed: quota.globalUsed,
+                  globalRemaining: 0,
+                  resetAt: quota.resetAt,
+                },
+              },
+            },
+            429
+          ),
+        };
+      }
+
       return {
         resolved,
         exceeded: c.json(
@@ -61,6 +104,7 @@ export function createAnalyzeRoutes(getQuotaStore: (env: AppBindings) => QuotaSt
               code: 'QUOTA_EXCEEDED',
               message: 'Daily AI analysis quota exceeded for this device',
               details: {
+                scope: 'device',
                 dailyLimit: quota.dailyLimit,
                 used: quota.used,
                 remaining: quota.remaining,

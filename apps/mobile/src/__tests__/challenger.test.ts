@@ -295,6 +295,8 @@ describe('Calos Mobile empirical challenger probes', () => {
       getFirstAsync: (sql, params) => handle.client.getFirstAsync(sql, params),
       getAllAsync: (sql, params) => handle.client.getAllAsync(sql, params),
       withTransactionAsync: (fn) => handle.client.withTransactionAsync(fn),
+      runSync: (sql, params) => handle.client.runSync(sql, params),
+      withTransactionSync: (fn) => handle.client.withTransactionSync!(fn),
       async runAsync(sql, params) {
         if (sql.includes('INSERT INTO user_profile')) {
           throw new Error('Simulated user_profile insert failure');

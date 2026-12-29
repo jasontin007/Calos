@@ -1,10 +1,14 @@
 import {
+  AI_CONSENT_ROUTE_HEADER,
+  AI_DISCLOSURE_VERSION_HEADER,
   ApiErrorResponseSchema,
+  CURRENT_AI_DISCLOSURE_VERSION,
   FoodAnalysisResponseSchema,
   HealthResponseSchema,
   LabelAnalysisResponseSchema,
   PhotoAnalysisResponseSchema,
   QuotaResponseSchema,
+  isAppDisclosedAiProviderRouteId,
   type AnalyzeLabelRequest,
   type AnalyzePhotoRequest,
   type AnalyzeRefineRequest,
@@ -16,9 +20,12 @@ import {
   type PhotoAnalysisResponse,
   type QuotaResponse,
   type SourceKind,
+  type VerifiedAiProviderRouteId,
 } from '@calos/shared';
 
 export type ApiClientErrorCode =
+  | 'CONSENT_REQUIRED'
+  | 'CONSENT_MISMATCH'
   | 'OFFLINE'
   | 'TIMEOUT'
   | 'PAYLOAD_TOO_LARGE'
@@ -60,8 +67,18 @@ export class ApiClientError extends Error {
 export interface ApiClientConfig {
   apiBaseUrl: string;
   deviceId: string;
+  /**
+   * Must be explicitly `true` before sending any meal data or device ID
+   * (photo, label, text, refine, or quota check). Fail-closed when false/omitted.
+   */
+  aiConsentGranted?: boolean;
+  /** Verified provider route ID bound to the user's consent (required for remote backends). */
+  aiProviderRouteId?: VerifiedAiProviderRouteId | null;
+  /** Disclosure version bound to the user's consent (required for remote backends). */
+  aiDisclosureVersion?: string | null;
   timeoutMs?: number;
   fetchFn?: typeof fetch;
+  signal?: AbortSignal;
 }
 
 export const DEFAULT_API_TIMEOUT_MS = 30_000;
@@ -80,6 +97,16 @@ export function resolveRefineSourceKind(
   return hasPhoto ? 'photo_food' : 'text_ai';
 }
 
+function isLocalhostBaseUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
 function extractResetAt(details: unknown): string | undefined {
   if (
     details &&
@@ -90,6 +117,20 @@ function extractResetAt(details: unknown): string | undefined {
     return (details as { resetAt: string }).resetAt;
   }
   return undefined;
+}
+
+export function extractQuotaErrorScope(
+  error: ApiClientError
+): 'global' | 'device' {
+  if (
+    error.details &&
+    typeof error.details === 'object' &&
+    'scope' in error.details &&
+    (error.details as { scope?: unknown }).scope === 'global'
+  ) {
+    return 'global';
+  }
+  return 'device';
 }
 
 export function mapHttpErrorToApiClientError(
@@ -103,6 +144,13 @@ export function mapHttpErrorToApiClientError(
   const details = apiError?.details;
   const resetAt = extractResetAt(details);
 
+  if (status === 409 && serverCode === 'AI_CONSENT_MISMATCH') {
+    return new ApiClientError('CONSENT_MISMATCH', serverMessage, {
+      status,
+      details,
+    });
+  }
+
   if (status === 413 || serverCode === 'PAYLOAD_TOO_LARGE') {
     return new ApiClientError('PAYLOAD_TOO_LARGE', serverMessage, {
       status,
@@ -111,11 +159,18 @@ export function mapHttpErrorToApiClientError(
   }
 
   if (status === 429) {
-    if (serverCode === 'QUOTA_EXCEEDED') {
+    if (serverCode === 'QUOTA_EXCEEDED' || serverCode === 'GLOBAL_QUOTA_EXCEEDED') {
+      const normalizedDetails =
+        serverCode === 'GLOBAL_QUOTA_EXCEEDED'
+          ? {
+              ...(details && typeof details === 'object' ? details : {}),
+              scope: 'global',
+            }
+          : details;
       return new ApiClientError('QUOTA_EXCEEDED', serverMessage, {
         status,
         resetAt,
-        details,
+        details: normalizedDetails,
       });
     }
     return new ApiClientError('RATE_LIMITED', serverMessage, {
@@ -181,17 +236,59 @@ function normalizeBaseUrl(url: string): string {
 async function requestJson<T>(
   config: ApiClientConfig,
   path: string,
-  init: { method: 'GET' | 'POST'; body?: unknown; includeDeviceId?: boolean },
+  init: {
+    method: 'GET' | 'POST';
+    body?: unknown;
+    includeDeviceId?: boolean;
+    requiresConsent?: boolean;
+  },
   parseResponse: (data: unknown) => T
 ): Promise<T> {
+  if (init.requiresConsent !== false) {
+    if (config.aiConsentGranted !== true) {
+      throw new ApiClientError(
+        'CONSENT_REQUIRED',
+        'User consent is required before sending meal data or device ID to the AI service'
+      );
+    }
+    if (!isLocalhostBaseUrl(config.apiBaseUrl)) {
+      if (
+        !isAppDisclosedAiProviderRouteId(config.aiProviderRouteId) ||
+        config.aiDisclosureVersion?.trim() !== CURRENT_AI_DISCLOSURE_VERSION
+      ) {
+        throw new ApiClientError(
+          'CONSENT_REQUIRED',
+          'Verified app-disclosed AI provider route and current disclosure version are required before sending data to a remote backend'
+        );
+      }
+    }
+  }
+
   const timeoutMs = config.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
   const fetchFn = config.fetchFn ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  const onExternalAbort = () => controller.abort();
+  if (config.signal) {
+    if (config.signal.aborted) {
+      clearTimeout(timer);
+      throw new ApiClientError('TIMEOUT', 'Request was cancelled');
+    }
+    config.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
   const headers: Record<string, string> = {};
   if (init.includeDeviceId !== false) {
     headers['X-Device-Id'] = config.deviceId;
+  }
+  if (init.requiresConsent !== false) {
+    if (isAppDisclosedAiProviderRouteId(config.aiProviderRouteId)) {
+      headers[AI_CONSENT_ROUTE_HEADER] = config.aiProviderRouteId;
+    }
+    if (config.aiDisclosureVersion?.trim()) {
+      headers[AI_DISCLOSURE_VERSION_HEADER] = config.aiDisclosureVersion.trim();
+    }
   }
   if (init.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -229,6 +326,9 @@ async function requestJson<T>(
     throw mapFetchExceptionToApiClientError(error);
   } finally {
     clearTimeout(timer);
+    if (config.signal) {
+      config.signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -303,7 +403,7 @@ export async function fetchHealth(
       fetchFn: options?.fetchFn,
     },
     '/api/v1/health',
-    { method: 'GET', includeDeviceId: false },
+    { method: 'GET', includeDeviceId: false, requiresConsent: false },
     (data) => HealthResponseSchema.parse(data)
   );
 }

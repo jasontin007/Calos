@@ -49,6 +49,7 @@ import { AiScanningOverlay } from '../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../components/BentoEntrance';
 import { GlassCard } from '../components/GlassCard';
+import { LiquidGlassSurface } from '../components/LiquidGlassSurface';
 import { StatusBanner, type StatusBannerKind } from '../components/StatusBanner';
 import {
   ApiClientError,
@@ -77,6 +78,7 @@ import {
   cleanupTempImage,
   prepareAiUploadImage,
 } from '../services/image-service';
+import { clampDateKeyToToday } from '../services/meal-datetime-picker';
 import { useAppStore } from '../store/useAppStore';
 import {
   buildEatenAtIso,
@@ -84,7 +86,7 @@ import {
 } from '../store/useReviewDraftStore';
 import { useToastStore } from '../store/useToastStore';
 import { useTheme } from '../theme/ThemeProvider';
-import { BENTO_SPRING_SNAPPY, RADII, SPACING } from '../theme/tokens';
+import { MOTION_SPRING_SNAP, RADII, SPACING } from '../theme/tokens';
 
 type CaptureMode = 'photo' | 'text';
 
@@ -237,7 +239,7 @@ export default function CaptureScreen() {
     if (reducedMotion) {
       segmentXSv.value = withTiming(targetX, { duration: 120 });
     } else {
-      segmentXSv.value = withSpring(targetX, BENTO_SPRING_SNAPPY);
+      segmentXSv.value = withSpring(targetX, MOTION_SPRING_SNAP);
     }
   }, [mode, segmentPillWidth, reducedMotion, segmentXSv]);
 
@@ -385,12 +387,14 @@ export default function CaptureScreen() {
         sortOrder: idx,
       }));
 
-      const eatenAt = buildEatenAtIso(selectedDateKey, new Date());
+      const now = new Date();
+      const safeDateKey = clampDateKeyToToday(selectedDateKey, now);
+      const eatenAt = buildEatenAtIso(safeDateKey, now);
 
       setDraft({
         mealTitle: response.mealTitle,
         mealType: response.suggestedMealType,
-        dateKey: selectedDateKey,
+        dateKey: safeDateKey,
         eatenAt,
         sourceType: response.sourceKind,
         aiConfidence: response.confidence,
@@ -426,11 +430,13 @@ export default function CaptureScreen() {
       if (!item) {
         return;
       }
-      const eatenAt = buildEatenAtIso(selectedDateKey, new Date());
+      const now = new Date();
+      const safeDateKey = clampDateKeyToToday(selectedDateKey, now);
+      const eatenAt = buildEatenAtIso(safeDateKey, now);
       setDraft({
         mealTitle: item.name,
         mealType: label.suggestedMealType,
-        dateKey: selectedDateKey,
+        dateKey: safeDateKey,
         eatenAt,
         sourceType: 'photo_label',
         aiConfidence: label.confidence,
@@ -825,14 +831,15 @@ export default function CaptureScreen() {
                 transform: [{ scale: pressed ? 0.92 : 1 }],
               })}
             >
-              <GlassCard
-                strong
-                blurOnAndroid
+              <LiquidGlassSurface
+                interactive
                 radius={RADII.pill}
+                fallbackBg={colors.lgOrbBg}
+                fallbackBorder={colors.glassBorder}
                 contentStyle={styles.headerIconPill}
               >
                 <ArrowLeft size={20} color={colors.textPrimary} />
-              </GlassCard>
+              </LiquidGlassSurface>
             </Pressable>
 
             <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
@@ -1189,7 +1196,7 @@ export default function CaptureScreen() {
                                   if (!reducedMotion && isCameraReady) {
                                     shutterScaleSv.value = withSpring(
                                       0.88,
-                                      BENTO_SPRING_SNAPPY
+                                      MOTION_SPRING_SNAP
                                     );
                                   }
                                 }}
@@ -1197,7 +1204,7 @@ export default function CaptureScreen() {
                                   if (!reducedMotion) {
                                     shutterScaleSv.value = withSpring(
                                       1,
-                                      BENTO_SPRING_SNAPPY
+                                      MOTION_SPRING_SNAP
                                     );
                                   }
                                 }}

@@ -33,6 +33,51 @@ export function dateToTimeHHmm(date: Date): string {
   return `${hh}:${mm}`;
 }
 
+export function isValidTimeHHmm(timeText: string): boolean {
+  const match = TIME_RE.exec(timeText.trim());
+  if (!match) return false;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+}
+
+export function parseTimeMinutes(timeText: string): number | null {
+  const match = TIME_RE.exec(timeText.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+export function clampDateKeyToToday(dateKey: string, now: Date = new Date()): string {
+  const trimmed = dateKey.trim();
+  const todayKey = dateToDateKey(now);
+  if (!isValidDateKey(trimmed)) {
+    return todayKey;
+  }
+  return trimmed > todayKey ? todayKey : trimmed;
+}
+
+export function isFutureMealDateTime(
+  state: MealDateTimeState,
+  now: Date = new Date(),
+): boolean {
+  const dateKey = state.dateKey.trim();
+  const timeMinutes = parseTimeMinutes(state.timeText);
+  if (!isValidDateKey(dateKey) || timeMinutes === null) {
+    return false;
+  }
+  const todayKey = dateToDateKey(now);
+  if (dateKey > todayKey) {
+    return true;
+  }
+  if (dateKey < todayKey) {
+    return false;
+  }
+  return timeMinutes > now.getHours() * 60 + now.getMinutes();
+}
+
 /** Build the Date handed to the picker from the current edit state. */
 export function pickerValueFromState(
   state: MealDateTimeState,
@@ -79,19 +124,28 @@ export function applyPickerConfirm(
   if (!selected || Number.isNaN(selected.getTime())) {
     return null;
   }
+  const todayKey = dateToDateKey(now);
+  const nowTime = dateToTimeHHmm(now);
   if (mode === 'date') {
     const pickedKey = dateToDateKey(selected);
-    const todayKey = dateToDateKey(now);
+    const nextDateKey = pickedKey > todayKey ? todayKey : pickedKey;
+    const nextTimeText = isFutureMealDateTime(
+      { dateKey: nextDateKey, timeText: current.timeText },
+      now,
+    )
+      ? nowTime
+      : current.timeText;
     return {
-      dateKey: pickedKey > todayKey ? todayKey : pickedKey,
-      timeText: current.timeText,
+      dateKey: nextDateKey,
+      timeText: nextTimeText,
     };
   }
   let timeText = dateToTimeHHmm(selected);
-  if (current.dateKey.trim() === dateToDateKey(now) && timeText > dateToTimeHHmm(now)) {
-    timeText = dateToTimeHHmm(now);
+  const safeDateKey = current.dateKey.trim() > todayKey ? todayKey : current.dateKey;
+  if (isFutureMealDateTime({ dateKey: safeDateKey, timeText }, now)) {
+    timeText = nowTime;
   }
-  return { dateKey: current.dateKey, timeText };
+  return { dateKey: safeDateKey, timeText };
 }
 
 /** Android native dialog result: 'set' confirms, anything else cancels. */
@@ -159,11 +213,31 @@ export function calendarDraftToDate(
     now,
   );
   const todayKey = dateToDateKey(now);
-  if (dateToDateKey(picked) > todayKey) {
-    return pickerValueFromState(
-      { dateKey: todayKey, timeText: dateToTimeHHmm(base) },
+  const clampedDayDate =
+    dateToDateKey(picked) > todayKey
+      ? pickerValueFromState(
+          { dateKey: todayKey, timeText: dateToTimeHHmm(base) },
+          now,
+        )
+      : picked;
+  if (
+    isFutureMealDateTime(
+      {
+        dateKey: dateToDateKey(clampedDayDate),
+        timeText: dateToTimeHHmm(clampedDayDate),
+      },
       now,
+    )
+  ) {
+    return new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      now.getHours(),
+      now.getMinutes(),
+      0,
+      0,
     );
   }
-  return picked;
+  return clampedDayDate;
 }

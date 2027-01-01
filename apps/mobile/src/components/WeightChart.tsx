@@ -279,28 +279,16 @@ export function WeightChart({
 
   if (points.length === 0) {
     return (
-      <View style={styles.wrapper}>
-        {(title || headerRight) && (
-          <View style={styles.summaryRow}>
-            <Text style={[TYPOGRAPHY.caption, { color: colors.textSecondary }]}>
-              {title ?? t('trends.weightSmoothTitle')}
-            </Text>
-            {headerRight}
-          </View>
-        )}
-        <View
-          style={[
-            styles.emptyBox,
-            {
-              backgroundColor: colors.bgSubtle,
-              borderColor: colors.borderSubtle,
-            },
-          ]}
-        >
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+      <View style={styles.emptyRow}>
+        <View style={styles.emptyTextCol}>
+          <Text style={[TYPOGRAPHY.sectionTitle, { color: colors.textPrimary }]}>
+            {title ?? t('trends.weightSmoothTitle')}
+          </Text>
+          <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
             {t('trends.noWeightData')}
           </Text>
         </View>
+        {headerRight}
       </View>
     );
   }
@@ -322,7 +310,7 @@ export function WeightChart({
     <View style={styles.wrapper}>
       <View style={styles.summaryRow}>
         <View style={styles.summaryTitleCol}>
-          <Text style={[TYPOGRAPHY.caption, { color: colors.textSecondary }]}>
+          <Text style={[TYPOGRAPHY.sectionTitle, { color: colors.textPrimary }]}>
             {title ?? t('trends.weightSmoothTitle')}
           </Text>
           <View style={styles.summaryLeft}>
@@ -611,9 +599,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   latestValue: {
-    fontSize: 25,
-    fontWeight: '800',
-    letterSpacing: -0.6,
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.55,
   },
   dateBadge: {
     paddingHorizontal: 8,
@@ -672,15 +660,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
   },
-  emptyBox: {
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    padding: SPACING.lg,
+  emptyRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  emptyText: {
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 19,
+  emptyTextCol: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  emptySub: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 16,
   },
 });

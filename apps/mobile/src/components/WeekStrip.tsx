@@ -1,25 +1,31 @@
-import React, { useCallback, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { LinearGradient } from 'expo-linear-gradient';
 import { isCompliantDay, type DailyCalorieSummary } from '@calos/shared';
 import { hapticSelection } from '../services/haptics';
 import { useTheme } from '../theme/ThemeProvider';
 import {
-  BENTO_SPRING_SNAPPY,
+  MOTION_SPRING_SNAP,
   RADII,
   TYPOGRAPHY,
   tabularNums,
   type ThemeColors,
 } from '../theme/tokens';
-import { GlassCard } from './GlassCard';
 
 export interface WeekStripProps {
   selectedDateKey: string;
@@ -93,6 +99,15 @@ export function WeekStrip({
   const { colors } = useTheme();
   const reducedMotion = useReducedMotion();
   const shiftX = useSharedValue(0);
+  const pillX = useSharedValue(0);
+  const pillW = useSharedValue(0);
+  const pillH = useSharedValue(0);
+  const pillOpacity = useSharedValue(0);
+  const [slotLayouts, setSlotLayouts] = useState<
+    Record<number, { x: number; width: number; height: number }>
+  >({});
+  const hasPositionedRef = useRef(false);
+  const prevWeekStartRef = useRef<string | null>(null);
 
   const isZh = locale.startsWith('zh');
   const weekdays = isZh ? WEEKDAYS_ZH : WEEKDAYS_EN;
@@ -115,12 +130,104 @@ export function WeekStrip({
     });
   }, [selectedDateKey, weekdays]);
 
+  const weekStartKey = weekDays[0]?.dateKey ?? '';
+  const selectedIndex = weekDays.findIndex(
+    (day) => day.dateKey === selectedDateKey
+  );
+  const activeSlot = selectedIndex >= 0 ? slotLayouts[selectedIndex] : undefined;
+  const selectedSummary = summariesByDate.get(selectedDateKey);
+  const selectedIsOver = Boolean(
+    selectedSummary &&
+      selectedSummary.mealCount > 0 &&
+      targetCalories > 0 &&
+      selectedSummary.totalCalories > targetCalories * 1.1
+  );
+  const selectedBg = selectedIsOver ? colors.statusOver : colors.ctaBg;
+  const selectedInk = selectedIsOver ? colors.textInverse : colors.ctaInk;
+
+  useEffect(() => {
+    if (!activeSlot || activeSlot.width <= 0 || activeSlot.height <= 0) {
+      return;
+    }
+
+    cancelAnimation(pillX);
+    cancelAnimation(pillW);
+    cancelAnimation(pillH);
+    cancelAnimation(pillOpacity);
+
+    const weekChanged = prevWeekStartRef.current !== weekStartKey;
+    prevWeekStartRef.current = weekStartKey;
+
+    if (!hasPositionedRef.current || weekChanged || reducedMotion) {
+      hasPositionedRef.current = true;
+      pillX.value = activeSlot.x;
+      pillW.value = activeSlot.width;
+      pillH.value = activeSlot.height;
+      pillOpacity.value = 1;
+      return;
+    }
+
+    pillX.value = withSpring(activeSlot.x, MOTION_SPRING_SNAP);
+    pillW.value = withSpring(activeSlot.width, MOTION_SPRING_SNAP);
+    pillH.value = withSpring(activeSlot.height, MOTION_SPRING_SNAP);
+    pillOpacity.value = withTiming(1, { duration: 140 });
+  }, [
+    activeSlot,
+    weekStartKey,
+    reducedMotion,
+    pillX,
+    pillW,
+    pillH,
+    pillOpacity,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(pillX);
+      cancelAnimation(pillW);
+      cancelAnimation(pillH);
+      cancelAnimation(pillOpacity);
+    };
+  }, [pillX, pillW, pillH, pillOpacity]);
+
+  const slidingPillStyle = useAnimatedStyle(() => ({
+    opacity: pillOpacity.value,
+    width: pillW.value,
+    height: pillH.value,
+    transform: [{ translateX: pillX.value }],
+  }));
+
+  const handleDayLayout = (index: number, event: LayoutChangeEvent) => {
+    const { x, width, height } = event.nativeEvent.layout;
+    setSlotLayouts((prev) => {
+      const existing = prev[index];
+      if (
+        existing &&
+        Math.abs(existing.x - x) < 1 &&
+        Math.abs(existing.width - width) < 1 &&
+        Math.abs(existing.height - height) < 1
+      ) {
+        return prev;
+      }
+      return { ...prev, [index]: { x, width, height } };
+    });
+  };
+
   const handleShiftWeek = useCallback(
     (deltaWeeks: number) => {
+      const shifted = shiftDateKey(selectedDateKey, deltaWeeks * 7);
+      if (deltaWeeks > 0) {
+        if (selectedDateKey >= todayKey) {
+          return;
+        }
+        hapticSelection();
+        onSelectDateKey(shifted > todayKey ? todayKey : shifted);
+        return;
+      }
       hapticSelection();
-      onSelectDateKey(shiftDateKey(selectedDateKey, deltaWeeks * 7));
+      onSelectDateKey(shifted);
     },
-    [selectedDateKey, onSelectDateKey]
+    [selectedDateKey, todayKey, onSelectDateKey]
   );
 
   const swipeGesture = usePanGesture({
@@ -134,7 +241,10 @@ export function WeekStrip({
     },
     onDeactivate: (event) => {
       'worklet';
-      shiftX.value = withSpring(0, BENTO_SPRING_SNAPPY);
+      shiftX.value = withSpring(0, MOTION_SPRING_SNAP);
+      if (event.canceled) {
+        return;
+      }
       if (event.translationX < -46 || event.velocityX < -380) {
         scheduleOnRN(handleShiftWeek, 1);
       } else if (event.translationX > 46 || event.velocityX > 380) {
@@ -150,11 +260,25 @@ export function WeekStrip({
   return (
     <GestureDetector gesture={swipeGesture}>
       <Animated.View style={panAnimStyle}>
-        <GlassCard radius={20} contentStyle={styles.container}>
+        <View style={styles.container}>
           <View style={styles.daysRow}>
-            {weekDays.map((day) => {
+            {activeSlot && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.slidingDayPill,
+                  {
+                    backgroundColor: selectedBg,
+                  },
+                  slidingPillStyle,
+                ]}
+              />
+            )}
+
+            {weekDays.map((day, index) => {
               const isSelected = day.dateKey === selectedDateKey;
               const isToday = day.dateKey === todayKey;
+              const isFuture = day.dateKey > todayKey;
               const summary = summariesByDate.get(day.dateKey);
               const hasMeals = Boolean(summary && summary.mealCount > 0);
               const isOver = Boolean(
@@ -172,60 +296,47 @@ export function WeekStrip({
                 colors,
               });
 
-              const selectedGrad: readonly [string, string] = isOver
-                ? [colors.statusOver, '#FB923C']
-                : [colors.brandPrimary, colors.brandSecondary];
+              const dayBg = isOver ? colors.statusOver : colors.ctaBg;
+              const dayInk = isOver ? colors.textInverse : colors.ctaInk;
 
               return (
                 <Pressable
                   key={day.dateKey}
+                  disabled={isFuture}
+                  onLayout={(event) => handleDayLayout(index, event)}
                   onPress={() => {
-                    if (!isSelected) {
+                    if (!isFuture && !isSelected) {
                       hapticSelection();
                       onSelectDateKey(day.dateKey);
                     }
                   }}
                   accessibilityRole="button"
-                  accessibilityState={isSelected ? { selected: true } : {}}
+                  accessibilityState={{ selected: isSelected, disabled: isFuture }}
                   style={({ pressed }) => [
                     styles.dayPill,
                     !isSelected && {
                       backgroundColor: isToday ? colors.glassInner : 'transparent',
                       borderColor: isToday
-                        ? colors.brandSecondary
+                        ? colors.borderSubtle
                         : 'transparent',
                     },
                     isSelected && {
                       borderColor: 'transparent',
-                      shadowColor: isOver
-                        ? colors.statusOver
-                        : colors.brandPrimary,
-                      shadowOffset: { width: 0, height: 4 },
-                      shadowOpacity: 0.3,
-                      shadowRadius: 10,
-                      elevation: 2,
+                      backgroundColor: activeSlot ? 'transparent' : dayBg,
                     },
                     {
-                      transform: [{ scale: pressed ? 0.93 : 1 }],
+                      opacity: isFuture ? 0.36 : 1,
+                      transform: [{ scale: pressed && !isFuture ? 0.94 : 1 }],
                     },
                   ]}
                 >
-                  {isSelected && (
-                    <LinearGradient
-                      colors={selectedGrad}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={[StyleSheet.absoluteFill, styles.dayPillGrad]}
-                    />
-                  )}
                   <Text
                     style={[
                       TYPOGRAPHY.micro,
                       styles.weekdayText,
                       {
-                        color: isSelected
-                          ? 'rgba(255, 255, 255, 0.9)'
-                          : colors.textSecondary,
+                        color: isSelected ? dayInk : colors.textSecondary,
+                        opacity: 1,
                       },
                     ]}
                   >
@@ -236,8 +347,8 @@ export function WeekStrip({
                       styles.dayNumberText,
                       tabularNums(),
                       {
-                        color: isSelected ? '#FFFFFF' : colors.textPrimary,
-                        fontWeight: isSelected || isToday ? '800' : '700',
+                        color: isSelected ? selectedInk : colors.textPrimary,
+                        fontWeight: isSelected || isToday ? '800' : '600',
                       },
                     ]}
                   >
@@ -250,14 +361,17 @@ export function WeekStrip({
                     ]}
                   >
                     <View
-                      style={[styles.statusDot, { backgroundColor: dotColor }]}
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: isSelected ? dayInk : dotColor },
+                      ]}
                     />
                   </View>
                 </Pressable>
               );
             })}
           </View>
-        </GlassCard>
+        </View>
       </Animated.View>
     </GestureDetector>
   );
@@ -265,11 +379,20 @@ export function WeekStrip({
 
 const styles = StyleSheet.create({
   container: {
-    padding: 6,
+    paddingVertical: 2,
   },
   daysRow: {
     flexDirection: 'row',
     gap: 3,
+    position: 'relative',
+  },
+  slidingDayPill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    borderRadius: 15,
+    overflow: 'hidden',
+    zIndex: 0,
   },
   dayPill: {
     flex: 1,
@@ -280,9 +403,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 4,
     overflow: 'hidden',
-  },
-  dayPillGrad: {
-    borderRadius: 15,
+    zIndex: 1,
   },
   weekdayText: {
     fontSize: 12,
@@ -294,18 +415,18 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   dotHalo: {
-    width: 10,
-    height: 10,
+    width: 8,
+    height: 8,
     borderRadius: RADII.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dotHaloSelected: {
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    backgroundColor: 'transparent',
   },
   statusDot: {
-    width: 6,
-    height: 6,
+    width: 5,
+    height: 5,
     borderRadius: RADII.pill,
   },
 });

@@ -139,6 +139,10 @@ vi.mock('react-native', () => {
       select: <T,>(spec: { ios?: T; android?: T; default?: T }): T | undefined =>
         spec.ios ?? spec.default,
     },
+    AccessibilityInfo: {
+      isReduceTransparencyEnabled: vi.fn(async () => false),
+      addEventListener: vi.fn(() => ({ remove: vi.fn() })),
+    },
     PanResponder: {
       create: () => ({ panHandlers: {} }),
     },
@@ -388,6 +392,10 @@ import {
 } from '../services/ai-consent';
 import { getAppMeta } from '../db/repositories/profileRepo';
 import { InFlightRequestGuard } from '../services/capture-manual';
+import {
+  checkThumbnailExists,
+  readThumbnailBase64,
+} from '../services/image-service';
 import { useAppStore } from '../store/useAppStore';
 import { useReviewDraftStore } from '../store/useReviewDraftStore';
 import { useToastStore } from '../store/useToastStore';
@@ -522,6 +530,143 @@ function createDelayedConsentWriteDb(base: DbClient) {
 
 describe('Real screen component handlers: consent write races, double-tap, URL switch, global quota persistence, refine photo disclosure & single save', () => {
   let handle: TestDbHandle;
+
+  async function renderAndOpenRefineDrawer(element: React.ReactElement): Promise<{
+    closedHtml: string;
+    openHtml: string;
+  }> {
+    class LocalNodeStub {
+      nodeType: number;
+      tagName: string;
+      nodeName: string;
+      childNodes: LocalNodeStub[] = [];
+      parentNode: LocalNodeStub | null = null;
+      style: Record<string, unknown> = {};
+      attributes: Record<string, string> = {};
+      ownerDocument: LocalNodeStub | null = null;
+      nodeValue?: string;
+      textContent = '';
+      defaultView?: typeof globalThis;
+      documentElement?: LocalNodeStub;
+      body?: LocalNodeStub;
+      createElement?: (tag: string) => LocalNodeStub;
+      createElementNS?: (_ns: string, tag: string) => LocalNodeStub;
+      createTextNode?: (txt: string) => LocalNodeStub;
+      createComment?: (txt: string) => LocalNodeStub;
+      constructor(nodeType: number, tagName: string) {
+        this.nodeType = nodeType;
+        this.tagName = tagName;
+        this.nodeName = tagName;
+      }
+      get firstChild() { return this.childNodes[0] ?? null; }
+      get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
+      get nextSibling(): LocalNodeStub | null {
+        if (!this.parentNode) return null;
+        const i = this.parentNode.childNodes.indexOf(this);
+        return this.parentNode.childNodes[i + 1] ?? null;
+      }
+      appendChild(c: LocalNodeStub) {
+        if (c.parentNode) c.parentNode.removeChild(c);
+        c.parentNode = this;
+        this.childNodes.push(c);
+        return c;
+      }
+      insertBefore(c: LocalNodeStub, ref: LocalNodeStub | null) {
+        if (!ref) return this.appendChild(c);
+        if (c.parentNode) c.parentNode.removeChild(c);
+        c.parentNode = this;
+        const i = this.childNodes.indexOf(ref);
+        if (i >= 0) this.childNodes.splice(i, 0, c);
+        else this.childNodes.push(c);
+        return c;
+      }
+      removeChild(c: LocalNodeStub) {
+        const i = this.childNodes.indexOf(c);
+        if (i >= 0) this.childNodes.splice(i, 1);
+        c.parentNode = null;
+        return c;
+      }
+      setAttribute(k: string, v: string) { this.attributes[k] = String(v); }
+      removeAttribute(k: string) { delete this.attributes[k]; }
+      addEventListener() {}
+      removeEventListener() {}
+      dispatchEvent() { return true; }
+    }
+    class LocalIFrameStub extends LocalNodeStub {}
+    const serialize = (n: LocalNodeStub): string => {
+      if (n.nodeType === 3) return n.nodeValue ?? n.textContent;
+      if (n.nodeType !== 1) return '';
+      const inner =
+        n.childNodes.length > 0
+          ? n.childNodes.map(serialize).join('')
+          : n.textContent;
+      return `<${n.tagName.toLowerCase()}>${inner}</${n.tagName.toLowerCase()}>`;
+    };
+    const keys = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'IS_REACT_ACT_ENVIRONMENT'];
+    const g = globalThis as Record<string, unknown>;
+    const saved = Object.fromEntries(keys.map((k) => [k, g[k]]));
+    const doc = new LocalNodeStub(9, '#document');
+    doc.ownerDocument = doc;
+    doc.defaultView = globalThis;
+    doc.documentElement = new LocalNodeStub(1, 'HTML');
+    doc.body = new LocalNodeStub(1, 'BODY');
+    doc.createElement = (tag: string) => {
+      const n = new LocalNodeStub(1, tag.toUpperCase());
+      n.ownerDocument = doc;
+      return n;
+    };
+    doc.createElementNS = (_ns: string, tag: string) => doc.createElement!(tag);
+    doc.createTextNode = (txt: string) => {
+      const n = new LocalNodeStub(3, '#text');
+      n.nodeValue = String(txt);
+      n.textContent = String(txt);
+      n.ownerDocument = doc;
+      return n;
+    };
+    doc.createComment = (txt: string) => {
+      const n = new LocalNodeStub(8, '#comment');
+      n.nodeValue = String(txt);
+      n.ownerDocument = doc;
+      return n;
+    };
+    g.window = globalThis;
+    g.document = doc;
+    g.Node = LocalNodeStub;
+    g.Element = LocalNodeStub;
+    g.HTMLElement = LocalNodeStub;
+    g.HTMLIFrameElement = LocalIFrameStub;
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+    const { createRoot } = await import('react-dom/client');
+    const container = doc.createElement('div');
+    const root = createRoot(container);
+    try {
+      capturedPressables.length = 0;
+      await React.act(async () => {
+        root.render(element);
+        await new Promise((r) => setImmediate(r));
+      });
+      const closedHtml = serialize(container);
+      const refineBtn = [...capturedPressables]
+        .reverse()
+        .find((p) => p.label === 'review.refineBtn');
+      expect(refineBtn?.onPress).toBeTypeOf('function');
+      await React.act(async () => {
+        refineBtn!.onPress!();
+        await new Promise((r) => setImmediate(r));
+      });
+      const openHtml = serialize(container);
+      return { closedHtml, openHtml };
+    } finally {
+      await React.act(async () => {
+        root.unmount();
+        await new Promise((r) => setImmediate(r));
+      });
+      for (const k of keys) {
+        if (saved[k] === undefined) delete g[k];
+        else g[k] = saved[k];
+      }
+    }
+  }
 
   beforeEach(async () => {
     capturedModalProps.length = 0;
@@ -801,13 +946,22 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
     capturedModalProps.length = 0;
     focusCallbacks.length = 0;
     focusCleanups.length = 0;
-    const mealHtml = renderToStaticMarkup(
+    const mealDrawer = await renderAndOpenRefineDrawer(
+      <ThemeProvider themeMode="light">
+        <MealDetailScreenContent initialMeal={savedMeal} />
+      </ThemeProvider>
+    );
+    expect(mealDrawer.closedHtml).not.toContain('review.refineSavedPhotoAttachNotice');
+    expect(mealDrawer.openHtml).toContain('review.refineSavedPhotoAttachNotice');
+    capturedModalProps.length = 0;
+    focusCallbacks.length = 0;
+    focusCleanups.length = 0;
+    renderToStaticMarkup(
       <ThemeProvider themeMode="light">
         <MealDetailScreenContent initialMeal={savedMeal} />
       </ThemeProvider>
     );
     runCapturedFocusEffects();
-    expect(mealHtml).toContain('review.refineSavedPhotoAttachNotice');
     expect(capturedModalProps).toHaveLength(1);
     const mealModal = capturedModalProps[0]!;
 
@@ -1031,17 +1185,17 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
     });
 
     // Draft WITH photo -> explicit photo re-send notice shown before refine button
-    useReviewDraftStore.getState().setDraft({
+    const withPhotoDraft = {
       mealTitle: '叉燒飯',
-      mealType: 'lunch',
+      mealType: 'lunch' as const,
       dateKey: '2026-12-28',
       eatenAt: new Date(2026, 11, 28, 12, 30, 0).toISOString(),
-      sourceType: 'photo_food',
-      aiConfidence: 'high',
+      sourceType: 'photo_food' as const,
+      aiConfidence: 'high' as const,
       userNote: '少飯走汁',
       tempPhotoUri: null,
       aiImageBase64: '/9j/4AAQ==',
-      aiImageMimeType: 'image/jpeg',
+      aiImageMimeType: 'image/jpeg' as const,
       items: [
         {
           name: '叉燒飯',
@@ -1055,16 +1209,25 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
           sortOrder: 0,
         },
       ],
-    });
+    };
+    useReviewDraftStore.getState().setDraft(withPhotoDraft);
 
-    const withPhotoHtml = renderToStaticMarkup(
+    const withPhotoDrawer = await renderAndOpenRefineDrawer(
       <ThemeProvider themeMode="light">
         <ReviewScreen />
       </ThemeProvider>
     );
-    expect(withPhotoHtml).toContain('review.refinePhotoAttachNotice');
+    expect(withPhotoDrawer.closedHtml).not.toContain('review.refinePhotoAttachNotice');
+    expect(withPhotoDrawer.openHtml).toContain('review.refinePhotoAttachNotice');
 
-    // Double-tapping Save button on actual rendered ReviewScreen saves strictly 1 meal in real SQLite
+    // Re-seed draft after unmount cleanup, then double-tap Save on real ReviewScreen -> strictly 1 meal in SQLite
+    useReviewDraftStore.getState().setDraft(withPhotoDraft);
+    capturedPressables.length = 0;
+    renderToStaticMarkup(
+      <ThemeProvider themeMode="light">
+        <ReviewScreen />
+      </ThemeProvider>
+    );
     const saveBtn = capturedPressables.find((p) =>
       p.textContent.includes('review.saveMeal')
     );
@@ -1102,13 +1265,13 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
         },
       ],
     });
-    const noPhotoHtml = renderToStaticMarkup(
+    const noPhotoDrawer = await renderAndOpenRefineDrawer(
       <ThemeProvider themeMode="light">
         <ReviewScreen />
       </ThemeProvider>
     );
-    expect(noPhotoHtml).toContain('review.refineTextOnlyNotice');
-    expect(noPhotoHtml).not.toContain('review.refinePhotoAttachNotice');
+    expect(noPhotoDrawer.openHtml).toContain('review.refineTextOnlyNotice');
+    expect(noPhotoDrawer.openHtml).not.toContain('review.refinePhotoAttachNotice');
   });
 
   it('SettingsScreen real focus & quota check: does not call /quota before consent or after URL switch, and preserves global exhaustion', async () => {
@@ -1882,9 +2045,11 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
     runCapturedFocusEffects();
 
     const policyRow = capturedPressables.find(
-      (p) => p.label === 'consent.privacyPolicyRowLabel'
+      (p) => p.role === 'link' && p.textContent.includes('consent.privacyPolicyRowLabel')
     );
-    expect(policyRow?.role).toBe('link');
+    expect(policyRow).toBeDefined();
+    expect(policyRow?.label).toBeUndefined();
+    expect(policyRow?.textContent).toContain('settings.statusView');
     expect(policyRow?.onPress).toBeTypeOf('function');
 
     const aiConsentRow = capturedPressables.find(
@@ -1918,5 +2083,102 @@ describe('Real screen component handlers: consent write races, double-tap, URL s
         </ThemeProvider>
       )
     ).toBe('');
+  });
+
+  it('MealDetailScreen shows text-only disclosure and omits imageBase64 when saved photo thumbnail is missing', async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        resultType: 'food',
+        status: 'ok',
+        sourceKind: 'text_ai',
+        mealTitle: '燒味飯（少飯）',
+        suggestedMealType: 'lunch',
+        confidence: 'medium',
+        category: 'rice_noodle',
+        items: [
+          {
+            name: '燒味飯',
+            portionLabel: '1 盒',
+            estimatedGrams: 300,
+            calories: 560,
+            proteinG: 28,
+            carbsG: 56,
+            fatG: 22,
+          },
+        ],
+        totalCalories: 560,
+        totalProteinG: 28,
+        totalCarbsG: 56,
+        totalFatG: 22,
+      }),
+    }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    await createMeal(handle.client, {
+      id: 'meal-detail-test-1',
+      dateKey: '2026-12-28',
+      eatenAt: new Date(2026, 11, 28, 12, 30, 0).toISOString(),
+      mealType: 'lunch',
+      title: '燒味飯',
+      sourceType: 'photo_food',
+      aiConfidence: 'high',
+      photoLocalUri: 'photos/missing.jpg',
+      userNote: null,
+      items: [
+        {
+          name: '燒味飯',
+          portionLabel: '1 盒',
+          estimatedGrams: 380,
+          quantityMultiplier: 1,
+          baseCalories: 680,
+          baseProteinG: 30,
+          baseCarbsG: 78,
+          baseFatG: 24,
+          sortOrder: 0,
+        },
+      ],
+    });
+    const staleMeal = await getMealById(handle.client, 'meal-detail-test-1');
+    expect(staleMeal).not.toBeNull();
+
+    vi.mocked(checkThumbnailExists).mockResolvedValue(false);
+    vi.mocked(readThumbnailBase64).mockResolvedValue(null);
+
+    try {
+      const privacyCfg = resolveAiPrivacyConfig({
+        EXPO_PUBLIC_AI_VERIFIED_BACKEND_URL: BACKEND_A,
+        EXPO_PUBLIC_AI_PROVIDER_ROUTE: 'openrouter_qwen3_vl_235b',
+        EXPO_PUBLIC_AI_DISCLOSURE_VERSION: CURRENT_AI_DISCLOSURE_VERSION,
+        EXPO_PUBLIC_AI_ACCOUNT_TERMS_VERIFIED: 'true',
+      });
+      useAppStore.getState().initialize({
+        db: handle.client,
+        profile: TEST_PROFILE,
+        deviceId: '11111111-1111-4111-8111-111111111111',
+        apiBaseUrlOverride: BACKEND_A,
+        aiPrivacyConfig: privacyCfg,
+        aiConsent: {
+          granted: true,
+          backendUrl: BACKEND_A,
+          providerRouteId: privacyCfg.providerRouteId,
+          disclosureVersion: privacyCfg.disclosureVersion,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+
+      const drawer = await renderAndOpenRefineDrawer(
+        <ThemeProvider themeMode="light">
+          <MealDetailScreenContent initialMeal={staleMeal} />
+        </ThemeProvider>
+      );
+      expect(drawer.openHtml).toContain('review.refineTextOnlyNotice');
+      expect(drawer.openHtml).not.toContain('review.refineSavedPhotoAttachNotice');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(checkThumbnailExists).mockResolvedValue(true);
+      vi.mocked(readThumbnailBase64).mockResolvedValue('SAVED_PHOTO_BASE64');
+    }
   });
 });

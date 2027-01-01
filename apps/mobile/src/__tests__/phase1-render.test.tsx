@@ -66,6 +66,8 @@ vi.mock('react-native', () => {
     ScrollView: createPrimitive('div', 'ScrollView'),
     Image: createPrimitive('img', 'Image'),
     ActivityIndicator: createPrimitive('div', 'ActivityIndicator'),
+    Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
+      visible ? React.createElement('div', { 'data-rn': 'Modal' }, children) : null,
   };
 });
 
@@ -245,6 +247,7 @@ vi.mock('react-native-svg', () => ({
     React.createElement('circle', {}, children),
   Defs: ({ children }: { children?: React.ReactNode }) =>
     React.createElement('defs', {}, children),
+  Path: ({ d }: { d?: string }) => React.createElement('path', { d }),
   LinearGradient: ({ children }: { children?: React.ReactNode }) =>
     React.createElement('linearGradient', {}, children),
   RadialGradient: ({ children }: { children?: React.ReactNode }) =>
@@ -447,8 +450,10 @@ describe('Phase 1 React 19.3.0 render & hooks verification', () => {
     expect(markup).toContain('Oatmeal &amp; Eggs');
     expect(markup).toContain('480');
     expect(markup).toContain('common.kcal');
-    // No-photo thumbnail is a title-based emoji now (Oatmeal & Eggs).
-    expect(markup).toContain('🍳');
+    // Flagship monochrome line icon replaces emoji, with meal type & more menu.
+    expect(markup).not.toContain('🍳');
+    expect(markup).toContain('<path');
+    expect(markup).toContain('today.breakfast');
     expect(markup).toContain('Protein');
     expect(markup).toContain('Meal saved');
     expect(markup).toContain('Undo');
@@ -484,7 +489,8 @@ describe('Phase 1 React 19.3.0 render & hooks verification', () => {
 
     expect(markup.length).toBeGreaterThan(0);
     expect(markup).toContain('today.title');
-    expect(markup).toContain('today.streakBadge:0');
+    // Flagship hides streak badge when streak is 0.
+    expect(markup).not.toContain('today.streakBadge');
     expect(markup).toContain('2000');
     expect(markup).toContain('common.kcal');
   });
@@ -567,8 +573,10 @@ describe('Phase 1 React 19.3.0 render & hooks verification', () => {
       </ThemeProvider>
     );
 
-    expect(zeroMarkup).toContain('2000');
+    expect(zeroMarkup).toContain('2,000');
     expect(zeroMarkup).toContain('0 / 140 common.grams');
-    expect(zeroMarkup).toContain('26%');
+    expect(zeroMarkup).toContain('55');
+    expect(zeroMarkup).toContain('/210');
+    expect(zeroMarkup).not.toContain('26%');
   });
 });

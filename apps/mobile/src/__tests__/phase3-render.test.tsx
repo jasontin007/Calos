@@ -519,7 +519,8 @@ describe('Phase 3 React 19.3.0 Trends, Favorites, Settings & Onboarding verifica
     expect(markup).toContain('settings.title');
     expect(markup).toContain('settings.groupNutrition');
     expect(markup).toContain('settings.rowDailyCalories');
-    expect(markup).toContain('settings.advancedCollapsed');
+    expect(markup).toContain('settings.connectionDefault');
+    expect(markup).not.toContain('settings.advancedCollapsed');
     expect(markup).toContain('onboarding.welcomeTitle');
   });
 });

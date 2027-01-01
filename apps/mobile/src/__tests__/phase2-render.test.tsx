@@ -261,6 +261,7 @@ vi.mock('lucide-react-native', () => {
     Sparkles: createIcon('Sparkles'),
     Trash2: createIcon('Trash2'),
     WifiOff: createIcon('WifiOff'),
+    X: createIcon('X'),
     Zap: createIcon('Zap'),
     ZapOff: createIcon('ZapOff'),
   };
@@ -410,7 +411,7 @@ describe('Phase 2 React 19.3.0 Capture & Review verification', () => {
 
     expect(markup).toContain('review.title');
     expect(markup).toContain('review.photoFoodBadge');
-    expect(markup).toContain('review.confidenceHigh');
+    expect(markup).not.toContain('review.confidenceHigh');
     expect(markup).toContain('620');
     expect(markup).toContain('42g');
     expect(markup).toContain('68g');

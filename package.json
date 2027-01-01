@@ -6,6 +6,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "dev:api": "pnpm --filter @calos/api dev",
-    "dev:mobile": "pnpm --filter @calos/mobile start"
+    "dev:mobile": "pnpm --filter @calos/mobile start",
+    "dev:web": "pnpm --filter @calos/mobile web"
   }
 }

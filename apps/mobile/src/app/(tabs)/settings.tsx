@@ -19,26 +19,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import {
-  Bell,
-  ChevronRight,
-  Database,
-  ExternalLink,
-  Globe,
-  Info,
-  PieChart,
-  Ruler,
-  Scale,
-  ShieldCheck,
-  Sparkles,
-  Target,
-  Wrench,
-  X,
-} from 'lucide-react-native';
+import { ChevronRight, ExternalLink, X } from 'lucide-react-native';
 import {
   PRIVACY_CONTACT_EMAIL,
   calculateNutritionTargets,
@@ -93,9 +77,9 @@ import {
 import {
   describeBackupRelative,
   describeQuotaReset,
-  isQuotaLow,
 } from '../../services/settings-status';
 import { DEFAULT_API_BASE_URL, useAppStore } from '../../store/useAppStore';
+import { useTabBarStore } from '../../store/useTabBarStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { RADII, SPACING, TYPOGRAPHY, tabularNums } from '../../theme/tokens';
@@ -116,10 +100,9 @@ type SettingsSheetKey =
   | null;
 
 type SettingRowItem = {
-  icon: React.ReactNode;
-  tint: string;
   label: string;
   value: string;
+  valueBelow?: boolean;
 } & (
   | {
       key: Exclude<SettingsSheetKey, null> | 'macroRatio';
@@ -159,6 +142,8 @@ export default function SettingsScreen() {
   const reloadProfile = useAppStore((s) => s.reloadProfile);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const setApiBaseUrl = useAppStore((s) => s.setApiBaseUrl);
+  const reportTabBarScroll = useTabBarStore((s) => s.reportScroll);
+  const expandTabBar = useTabBarStore((s) => s.expand);
 
   const [activeSheet, setActiveSheet] = useState<SettingsSheetKey>(null);
 
@@ -360,13 +345,14 @@ export default function SettingsScreen() {
   // after withdrawal, keep quota blank with zero device-ID transmissions.
   useFocusEffect(
     useCallback(() => {
+      expandTabBar();
       if (!hasValidAiConsent) {
         setQuota(null);
         setQuotaError(null);
         return;
       }
       void handleFetchQuota();
-    }, [handleFetchQuota, hasValidAiConsent])
+    }, [handleFetchQuota, hasValidAiConsent, expandTabBar])
   );
 
   if (!profile) {
@@ -751,6 +737,11 @@ export default function SettingsScreen() {
       ? `${round1(kgToLb(profile.weightKg))} ${t('common.lb')}`
       : `${round1(profile.weightKg)} ${t('common.kg')}`;
 
+  const displayHeight =
+    profile.unitSystem === 'imperial'
+      ? `${cmToFtIn(profile.heightCm).feet}'${cmToFtIn(profile.heightCm).inches}"`
+      : `${Math.round(profile.heightCm)} ${t('common.cm')}`;
+
   const themeDisplayLabel =
     profile.themeMode === 'light'
       ? t('settings.themeLight')
@@ -758,7 +749,21 @@ export default function SettingsScreen() {
         ? t('settings.themeDark')
         : t('settings.themeSystem');
 
-  const anyReminderEnabled = reminders.some((r) => r.enabled);
+  const enabledReminderCount = reminders.filter((r) => r.enabled).length;
+  const isCustomConnection =
+    apiBaseUrl.replace(/\/+$/, '') !== DEFAULT_API_BASE_URL.replace(/\/+$/, '');
+  const goalPaceLabel =
+    profile.weeklyRateKg <= 0.5
+      ? t('settings.goalPaceMild')
+      : profile.weeklyRateKg <= 0.75
+        ? t('settings.goalPaceModerate')
+        : t('settings.goalPaceActive');
+  const goalPillText =
+    profile.goalType === 'lose'
+      ? `${t('onboarding.goalLose')} · ${goalPaceLabel}`
+      : profile.goalType === 'gain'
+        ? `${t('onboarding.goalGain')} · ${goalPaceLabel}`
+        : t('onboarding.goalMaintain');
   const dividerColor = isDark
     ? 'rgba(255, 255, 255, 0.08)'
     : 'rgba(15, 23, 42, 0.06)';
@@ -810,26 +815,20 @@ export default function SettingsScreen() {
         {
           key: 'targets',
           sheet: 'targets',
-          icon: <Target size={17} color="#10B981" />,
-          tint: 'rgba(16, 185, 129, 0.16)',
           label: t('settings.rowDailyCalories'),
           value: `${profile.targetCalories.toLocaleString()} ${t('common.kcal')}`,
         },
         {
           key: 'macroRatio',
           sheet: 'targets',
-          icon: <PieChart size={17} color="#0EA5E9" />,
-          tint: 'rgba(14, 165, 233, 0.16)',
           label: t('settings.rowMacroRatio'),
-          value: `${pPct}% · ${cPct}% · ${fPct}%`,
+          value: `${pPct} / ${cPct} / ${fPct}%`,
         },
         {
           key: 'body',
           sheet: 'body',
-          icon: <Scale size={17} color="#8B5CF6" />,
-          tint: 'rgba(139, 92, 246, 0.16)',
           label: t('settings.rowBodyStats'),
-          value: displayWeight,
+          value: `${displayWeight} · ${displayHeight}`,
         },
       ],
     },
@@ -839,39 +838,34 @@ export default function SettingsScreen() {
         {
           key: 'theme',
           sheet: 'theme',
-          icon: <Sparkles size={17} color="#F59E0B" />,
-          tint: 'rgba(245, 158, 11, 0.16)',
           label: t('settings.rowTheme'),
           value: themeDisplayLabel,
         },
         {
           key: 'language',
           sheet: 'language',
-          icon: <Globe size={17} color="#06B6D4" />,
-          tint: 'rgba(6, 182, 212, 0.16)',
           label: t('settings.rowLanguage'),
           value: profile.locale === 'zh-TW' ? '繁體中文' : 'English',
         },
         {
           key: 'unit',
           sheet: 'unit',
-          icon: <Ruler size={17} color="#10B981" />,
-          tint: 'rgba(16, 185, 129, 0.14)',
           label: t('settings.rowUnitSystem'),
           value:
             profile.unitSystem === 'imperial'
-              ? `${t('common.lb')} / ${t('common.ft')}`
-              : `${t('common.kg')} / ${t('common.cm')}`,
+              ? t('settings.unitImperialShort')
+              : t('settings.unitMetricShort'),
         },
         {
           key: 'reminders',
           sheet: 'reminders',
-          icon: <Bell size={17} color="#EC4899" />,
-          tint: 'rgba(236, 72, 153, 0.15)',
           label: t('settings.rowReminders'),
-          value: anyReminderEnabled
-            ? t('settings.statusEnabled')
-            : t('settings.statusDisabled'),
+          value:
+            enabledReminderCount > 0
+              ? t('settings.remindersEnabledCount', {
+                  count: enabledReminderCount,
+                })
+              : t('settings.statusDisabled'),
         },
       ],
     },
@@ -881,17 +875,14 @@ export default function SettingsScreen() {
         {
           key: 'backup',
           sheet: 'backup',
-          icon: <Database size={17} color="#6366F1" />,
-          tint: 'rgba(99, 102, 241, 0.15)',
           label: t('settings.rowBackup'),
-          value: 'JSON · CSV',
+          value: backupRelativeLabel,
         },
         {
           key: 'aiConsent',
           sheet: 'aiConsent',
-          icon: <ShieldCheck size={17} color="#10B981" />,
-          tint: 'rgba(16, 185, 129, 0.15)',
           label: t('consent.settingsRowLabel'),
+          valueBelow: true,
           value: aiConsentRevokePendingSave
             ? t('consent.statusWithdrawPending')
             : hasValidAiConsent
@@ -902,8 +893,6 @@ export default function SettingsScreen() {
         },
         {
           key: 'privacyPolicy',
-          icon: <ExternalLink size={17} color="#0EA5E9" />,
-          tint: 'rgba(14, 165, 233, 0.14)',
           label: t('consent.privacyPolicyRowLabel'),
           value: t('settings.statusView'),
           onPress: () => {
@@ -913,16 +902,14 @@ export default function SettingsScreen() {
         {
           key: 'dev',
           sheet: 'dev',
-          icon: <Wrench size={17} color={colors.textSecondary} />,
-          tint: 'rgba(100, 116, 139, 0.16)',
           label: t('settings.rowDevSettings'),
-          value: t('settings.advancedCollapsed'),
+          value: isCustomConnection
+            ? t('settings.connectionCustom')
+            : t('settings.connectionDefault'),
         },
         {
           key: 'disclaimer',
           sheet: 'disclaimer',
-          icon: <Info size={17} color={colors.textSecondary} />,
-          tint: 'rgba(100, 116, 139, 0.14)',
           label: t('settings.rowDisclaimer'),
           value: t('settings.statusView'),
         },
@@ -1141,6 +1128,7 @@ export default function SettingsScreen() {
                   style={({ pressed }) => [
                     styles.primaryBtnWrap,
                     {
+                      backgroundColor: colors.ctaBg,
                       opacity: pressed ? 0.9 : 1,
                       transform: [{ scale: pressed ? 0.97 : 1 }],
                     },
@@ -1150,21 +1138,16 @@ export default function SettingsScreen() {
                     void handleSaveManualTargets();
                   }}
                 >
-                  <LinearGradient
-                    colors={[colors.brandPrimary, colors.brandSecondary]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.primaryBtn}
-                  >
+                  <View style={styles.primaryBtn}>
                     <Text
                       style={[
                         styles.primaryBtnText,
-                        { color: colors.textInverse },
+                        { color: colors.ctaInk },
                       ]}
                     >
                       {t('settings.saveManualTargetsBtn')}
                     </Text>
-                  </LinearGradient>
+                  </View>
                 </Pressable>
               </View>
             )}
@@ -1488,6 +1471,7 @@ export default function SettingsScreen() {
               style={({ pressed }) => [
                 styles.primaryBtnWrap,
                 {
+                  backgroundColor: colors.ctaBg,
                   opacity: pressed ? 0.9 : 1,
                   transform: [{ scale: pressed ? 0.97 : 1 }],
                 },
@@ -1497,18 +1481,13 @@ export default function SettingsScreen() {
                 void handleRecalculateAndSave();
               }}
             >
-              <LinearGradient
-                colors={[colors.brandPrimary, colors.brandSecondary]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.primaryBtn}
-              >
+              <View style={styles.primaryBtn}>
                 <Text
-                  style={[styles.primaryBtnText, { color: colors.textInverse }]}
+                  style={[styles.primaryBtnText, { color: colors.ctaInk }]}
                 >
                   {t('settings.applyRecalcBtn')}
                 </Text>
-              </LinearGradient>
+              </View>
             </Pressable>
 
             <Pressable
@@ -1814,6 +1793,7 @@ export default function SettingsScreen() {
               style={({ pressed }) => [
                 styles.primaryBtnWrap,
                 {
+                  backgroundColor: colors.ctaBg,
                   opacity: backupBusy !== null ? 0.6 : pressed ? 0.9 : 1,
                 },
               ]}
@@ -1822,25 +1802,20 @@ export default function SettingsScreen() {
                 void handleExportJson();
               }}
             >
-              <LinearGradient
-                colors={[colors.brandPrimary, colors.brandSecondary]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.primaryBtn}
-              >
+              <View style={styles.primaryBtn}>
                 {backupBusy === 'json' ? (
-                  <ActivityIndicator size="small" color={colors.textInverse} />
+                  <ActivityIndicator size="small" color={colors.ctaInk} />
                 ) : (
                   <Text
                     style={[
                       styles.primaryBtnText,
-                      { color: colors.textInverse },
+                      { color: colors.ctaInk },
                     ]}
                   >
                     {t('settings.exportJsonBtn')}
                   </Text>
                 )}
-              </LinearGradient>
+              </View>
             </Pressable>
 
             <Pressable
@@ -2133,27 +2108,26 @@ export default function SettingsScreen() {
 
             <View style={styles.rowGap}>
               <Pressable
-                style={[styles.smallPrimaryBtnWrap, styles.flex]}
+                style={[
+                  styles.smallPrimaryBtnWrap,
+                  styles.flex,
+                  { backgroundColor: colors.ctaBg },
+                ]}
                 onPress={() => {
                   hapticMedium();
                   void handleSaveApiUrl();
                 }}
               >
-                <LinearGradient
-                  colors={[colors.brandPrimary, colors.brandSecondary]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.smallPrimaryBtn}
-                >
+                <View style={styles.smallPrimaryBtn}>
                   <Text
                     style={[
                       styles.primaryBtnText,
-                      { color: colors.textInverse },
+                      { color: colors.ctaInk },
                     ]}
                   >
                     {t('settings.saveApiUrlBtn')}
                   </Text>
-                </LinearGradient>
+                </View>
               </Pressable>
 
               <Pressable
@@ -2193,237 +2167,122 @@ export default function SettingsScreen() {
         <ScrollView
           contentContainerStyle={styles.container}
           showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}
         >
           <BentoEntrance index={0}>
-            <View style={styles.headerBlock}>
-              <Text
-                style={[TYPOGRAPHY.eyebrow, { color: colors.textSecondary }]}
-              >
-                {t('settings.eyebrow')}
-              </Text>
-              <Text
-                style={[TYPOGRAPHY.pageTitle, { color: colors.textPrimary }]}
-              >
-                {t('settings.title')}
-              </Text>
-            </View>
+            <Text
+              style={[
+                TYPOGRAPHY.pageTitle,
+                styles.pageTitle,
+                { color: colors.textPrimary },
+              ]}
+            >
+              {t('settings.title')}
+            </Text>
           </BentoEntrance>
 
-          {/* Status card: last backup + today's AI quota (UX Quick Wins #5) */}
+          {/* Flagship elevated Daily Target summary card */}
           <BentoEntrance index={1}>
-            <GlassCard variant="solid" radius={18} contentStyle={styles.statusCard}>
-              <View style={styles.statusRow}>
-                <View style={styles.statusCol}>
-                  <Text
-                    style={[
-                      styles.smallLabel,
-                      { color: colors.textSecondary },
-                    ]}
-                  >
-                    {t('settings.statusLastBackup')}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.statusValue,
-                      tabularNums(),
-                      {
-                        color:
-                          backupRelative.kind === 'never'
-                            ? colors.statusWarning
-                            : colors.textPrimary,
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {backupRelativeLabel}
-                  </Text>
-                  {backupRelative.kind === 'never' && (
-                    <Text
-                      style={[
-                        styles.statusHint,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      {t('settings.neverBackedUpHint')}
-                    </Text>
-                  )}
-                </View>
-
-                <View
-                  style={[
-                    styles.statusDivider,
-                    { backgroundColor: dividerColor },
-                  ]}
-                />
-
-                <View style={styles.statusCol}>
-                  <Text
-                    style={[
-                      styles.smallLabel,
-                      { color: colors.textSecondary },
-                    ]}
-                  >
-                    {t('settings.statusQuotaToday')}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.statusValue,
-                      tabularNums(),
-                      {
-                        color:
-                          hasValidAiConsent &&
-                          (globalQuotaExhausted ||
-                            (quota && isQuotaLow(quota.remaining)))
-                            ? colors.statusWarning
-                            : colors.textPrimary,
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {!hasValidAiConsent
-                      ? t('consent.settingsQuotaCardOff')
-                      : globalQuotaExhausted
-                        ? t('consent.settingsQuotaCardGlobalFull')
-                        : quota
-                          ? t('settings.quotaRemainingShort', {
-                              remaining: quota.remaining,
-                              dailyLimit: quota.dailyLimit,
-                            })
-                          : '—'}
-                  </Text>
-                  {!hasValidAiConsent ? (
-                    <Text
-                      style={[
-                        styles.statusHint,
-                        { color: colors.textSecondary },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {t('consent.settingsQuotaCardOffHint')}
-                    </Text>
-                  ) : quotaResetLabel ? (
-                    <Text
-                      style={[
-                        styles.statusHint,
-                        tabularNums(),
-                        { color: colors.textSecondary },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {quotaResetLabel}
-                    </Text>
-                  ) : (
-                    <Text
-                      style={[
-                        styles.statusHint,
-                        { color: colors.textSecondary },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {t('consent.settingsQuotaHint')}
-                    </Text>
-                  )}
-                </View>
-              </View>
-
-              <Pressable
-                disabled={backupBusy !== null}
-                accessibilityRole="button"
-                accessibilityLabel={t('settings.backupNowBtn')}
-                style={({ pressed }) => [
-                  styles.primaryBtnWrap,
-                  {
-                    opacity: backupBusy !== null ? 0.6 : pressed ? 0.9 : 1,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-                onPress={() => {
-                  hapticMedium();
-                  void handleExportJson();
-                }}
-              >
-                <LinearGradient
-                  colors={[colors.brandPrimary, colors.brandSecondary]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.primaryBtn}
-                >
-                  {backupBusy === 'json' ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={colors.textInverse}
-                    />
-                  ) : (
-                    <Text
-                      style={[
-                        styles.primaryBtnText,
-                        { color: colors.textInverse },
-                      ]}
-                    >
-                      {t('settings.backupNowBtn')}
-                    </Text>
-                  )}
-                </LinearGradient>
-              </Pressable>
-            </GlassCard>
-          </BentoEntrance>
-
-          {/* Compact Profile Header matching Direction A Demo */}
-          <BentoEntrance index={2}>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`${t('settings.rowDailyCalories')} ${profile.targetCalories.toLocaleString()} ${t('common.kcal')}`}
               onPress={() => {
                 hapticSelection();
-                setActiveSheet('body');
+                setActiveSheet('targets');
               }}
               style={({ pressed }) => ({
                 transform: [{ scale: pressed ? 0.985 : 1 }],
               })}
             >
               <GlassCard
-                variant="hero"
+                variant="solid"
                 radius={20}
-                contentStyle={styles.profileBanner}
+                contentStyle={styles.targetHeroCard}
               >
-                <LinearGradient
-                  colors={[colors.brandPrimary, colors.brandSecondary]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.profileAvatar}
-                >
-                  <Text style={styles.profileAvatarText}>C</Text>
-                </LinearGradient>
-                <View style={styles.profileInfoCol}>
+                <View style={styles.targetHeroTop}>
                   <Text
                     style={[
-                      styles.profileTitle,
-                      { color: colors.textPrimary },
+                      TYPOGRAPHY.caption,
+                      { color: colors.textSecondary },
                     ]}
                     numberOfLines={1}
                   >
-                    {profile.goalType === 'lose'
-                      ? t('onboarding.goalLose')
-                      : profile.goalType === 'gain'
-                        ? t('onboarding.goalGain')
-                        : t('onboarding.goalMaintain')}
+                    {t('settings.dailyTargetHeading')}
                   </Text>
-                  {currentStats && (
+                  <View
+                    style={[
+                      styles.goalPill,
+                      { backgroundColor: colors.bgSubtle },
+                    ]}
+                  >
                     <Text
                       style={[
-                        TYPOGRAPHY.caption,
+                        styles.goalPillText,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {goalPillText}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.targetHeroValueRow}>
+                  <Text
+                    style={[
+                      styles.targetHeroKcal,
+                      tabularNums(),
+                      { color: colors.textPrimary },
+                    ]}
+                  >
+                    {profile.targetCalories.toLocaleString()}
+                  </Text>
+                  <Text
+                    style={[
+                      TYPOGRAPHY.caption,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('common.kcal')}
+                  </Text>
+                </View>
+
+                <Text
+                  style={[
+                    styles.targetHeroSub,
+                    tabularNums(),
+                    { color: colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {t('common.protein')} {profile.targetProteinG}g ·{' '}
+                  {t('common.carbs')} {profile.targetCarbsG}g ·{' '}
+                  {t('common.fat')} {profile.targetFatG}g
+                </Text>
+
+                {currentStats && (
+                  <>
+                    <View
+                      style={[
+                        styles.targetHeroDivider,
+                        { backgroundColor: dividerColor },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.targetHeroMeta,
                         tabularNums(),
                         { color: colors.textSecondary },
                       ]}
                       numberOfLines={1}
                     >
                       {t('settings.profileSummary', {
-                        bmr: currentStats.bmr,
-                        tdee: currentStats.tdee,
+                        bmr: currentStats.bmr.toLocaleString(),
+                        tdee: currentStats.tdee.toLocaleString(),
                       })}
                     </Text>
-                  )}
-                </View>
-                <ChevronRight size={19} color={colors.textSecondary} />
+                  </>
+                )}
               </GlassCard>
             </Pressable>
           </BentoEntrance>
@@ -2464,9 +2323,9 @@ export default function SettingsScreen() {
             </BentoEntrance>
           )}
 
-          {/* iOS grouped rows on solid cards (UX Quick Wins #1) */}
+          {/* Clean text-only grouped rows on solid cards (no colorful icon boxes) */}
           {groups.map((group, groupIdx) => (
-            <BentoEntrance key={group.title} index={3 + groupIdx}>
+            <BentoEntrance key={group.title} index={2 + groupIdx}>
               <View style={styles.groupBlock}>
                 <Text
                   style={[
@@ -2476,12 +2335,11 @@ export default function SettingsScreen() {
                 >
                   {group.title}
                 </Text>
-                <GlassCard variant="solid" radius={18} contentStyle={styles.groupCard}>
+                <GlassCard variant="solid" radius={20} contentStyle={styles.groupCard}>
                   {group.rows.map((row, rowIdx) => (
                     <Pressable
                       key={row.key}
                       accessibilityRole={row.onPress ? 'link' : 'button'}
-                      accessibilityLabel={row.onPress ? row.label : undefined}
                       onPress={() => {
                         hapticSelection();
                         if (row.onPress) {
@@ -2501,42 +2359,59 @@ export default function SettingsScreen() {
                         },
                       ]}
                     >
-                      <View
-                        style={[
-                          styles.rowIconBadge,
-                          { backgroundColor: row.tint },
-                        ]}
-                      >
-                        {row.icon}
+                      <View style={styles.settingTextCol}>
+                        <Text
+                          style={[
+                            styles.settingRowLabel,
+                            { color: colors.textPrimary },
+                          ]}
+                          numberOfLines={row.valueBelow ? undefined : 1}
+                        >
+                          {row.label}
+                        </Text>
+                        {row.valueBelow && (
+                          <Text
+                            style={[
+                              styles.settingRowSubtitle,
+                              tabularNums(),
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {row.value}
+                          </Text>
+                        )}
                       </View>
-                      <Text
-                        style={[
-                          styles.settingRowLabel,
-                          { color: colors.textPrimary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {row.label}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.settingRowValue,
-                          tabularNums(),
-                          { color: colors.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {row.value}
-                      </Text>
+                      {!row.valueBelow && (
+                        <View style={styles.settingValueWrap}>
+                          {row.key === 'backup' && backupRelative.kind === 'never' && (
+                            <View
+                              style={[
+                                styles.backupPendingDot,
+                                { backgroundColor: colors.statusWarning },
+                              ]}
+                            />
+                          )}
+                          <Text
+                            style={[
+                              styles.settingRowValue,
+                              tabularNums(),
+                              { color: colors.textSecondary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {row.value}
+                          </Text>
+                        </View>
+                      )}
                       {row.onPress ? (
                         <ExternalLink
-                          size={16}
+                          size={15}
                           color={colors.textSecondary}
                           style={styles.rowChevron}
                         />
                       ) : (
                         <ChevronRight
-                          size={17}
+                          size={16}
                           color={colors.textSecondary}
                           style={styles.rowChevron}
                         />
@@ -2570,8 +2445,8 @@ export default function SettingsScreen() {
           />
           <View style={styles.sheetContainer}>
             <GlassCard
+              variant="glass"
               strong
-              blurOnAndroid
               radius={26}
               contentStyle={styles.sheetCard}
             >
@@ -2630,79 +2505,75 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   flex: { flex: 1 },
   container: {
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 16,
     paddingBottom: 126,
   },
-  headerBlock: {
-    gap: 2,
+  pageTitle: {
     paddingHorizontal: 2,
   },
-  statusCard: {
-    paddingHorizontal: 15,
-    paddingVertical: 14,
-    gap: 12,
+  targetHeroCard: {
+    padding: 18,
+    gap: 4,
   },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: 14,
-  },
-  statusCol: {
-    flex: 1,
-    gap: 3,
-    minWidth: 0,
-  },
-  statusDivider: {
-    width: StyleSheet.hairlineWidth,
-  },
-  statusValue: {
-    fontSize: 17,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  statusHint: {
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  profileBanner: {
+  targetHeroTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 15,
-    paddingVertical: 14,
-    gap: 13,
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
   },
-  profileAvatar: {
-    width: 50,
-    height: 50,
-    borderRadius: 17,
+  goalPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+  },
+  goalPillText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  targetHeroValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 5,
+    marginTop: 2,
+  },
+  targetHeroKcal: {
+    fontSize: 34,
+    fontWeight: '700',
+    letterSpacing: -1.1,
+    lineHeight: 38,
+  },
+  targetHeroSub: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    marginTop: 4,
+  },
+  targetHeroDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 10,
+  },
+  targetHeroMeta: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  settingValueWrap: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+    gap: 6,
   },
-  profileAvatarText: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  profileInfoCol: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  profileTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    letterSpacing: -0.25,
+  backupPendingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: RADII.pill,
   },
   groupBlock: {
     gap: 7,
   },
   groupHeaderLabel: {
     fontSize: 12.5,
-    fontWeight: '700',
-    paddingHorizontal: 6,
+    fontWeight: '600',
+    paddingHorizontal: 4,
   },
   groupCard: {
     paddingVertical: 0,
@@ -2710,27 +2581,29 @@ const styles = StyleSheet.create({
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 48,
     paddingVertical: 13,
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     gap: 12,
   },
-  rowIconBadge: {
-    width: 33,
-    height: 33,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+  settingTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   settingRowLabel: {
-    flex: 1,
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '500',
+  },
+  settingRowSubtitle: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    lineHeight: 17,
   },
   settingRowValue: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    maxWidth: 150,
+    fontSize: 12.5,
+    fontWeight: '500',
+    maxWidth: 165,
   },
   rowChevron: {
     opacity: 0.65,

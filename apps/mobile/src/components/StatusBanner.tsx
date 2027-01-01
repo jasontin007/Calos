@@ -159,7 +159,6 @@ export function StatusBanner({
                   styles.retryBtn,
                   {
                     backgroundColor: colors.brandPrimary,
-                    opacity: pressed ? 0.85 : 1,
                     transform: [{ scale: pressed ? 0.96 : 1 }],
                   },
                 ]}
@@ -180,7 +179,6 @@ export function StatusBanner({
                   styles.retryBtn,
                   {
                     backgroundColor: accentColor,
-                    opacity: pressed ? 0.85 : 1,
                     transform: [{ scale: pressed ? 0.96 : 1 }],
                   },
                 ]}
@@ -202,7 +200,6 @@ export function StatusBanner({
                   {
                     backgroundColor: colors.glassInner,
                     borderColor: colors.glassBorder,
-                    opacity: pressed ? 0.78 : 1,
                     transform: [{ scale: pressed ? 0.96 : 1 }],
                   },
                 ]}

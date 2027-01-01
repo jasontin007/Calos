@@ -4,10 +4,14 @@ import {
   applyAndroidPickerEvent,
   applyPickerConfirm,
   calendarDraftToDate,
+  clampDateKeyToToday,
   clampDraftToMaximum,
   dateToDateKey,
   dateToTimeHHmm,
   formatTime12Hour,
+  isFutureMealDateTime,
+  isValidTimeHHmm,
+  parseTimeMinutes,
   pickerLocale,
   pickerMaximumDate,
   pickerValueFromState,
@@ -114,7 +118,7 @@ describe('custom calendar date picker', () => {
 
 
 
-  it('calendar draft confirm keeps meal time and clamps future day', () => {
+  it('calendar draft confirm keeps meal time when not future and clamps future day+time to now', () => {
     const base = new Date(2026, 11, 20, 21, 15);
     const picked = calendarDraftToDate('2026-12-19', base, now);
     expect(dateToDateKey(picked)).toBe('2026-12-19');
@@ -124,7 +128,35 @@ describe('custom calendar date picker', () => {
     ).toEqual({ dateKey: '2026-12-19', timeText: '21:15' });
     const clamped = calendarDraftToDate('2026-12-31', base, now);
     expect(dateToDateKey(clamped)).toBe('2026-12-24');
-    expect(dateToTimeHHmm(clamped)).toBe('21:15');
+    expect(dateToTimeHHmm(clamped)).toBe('18:30');
+  });
+
+  it('prevents future meal datetime when moving an earlier day with later time onto today (Round-1 repro)', () => {
+    const morningNow = new Date(2026, 11, 31, 7, 11, 0, 0);
+    const prevMeal = { dateKey: '2026-12-30', timeText: '16:42' };
+
+    expect(
+      applyPickerConfirm('date', new Date(2026, 11, 31, 16, 42), prevMeal, morningNow),
+    ).toEqual({ dateKey: '2026-12-31', timeText: '07:11' });
+
+    expect(
+      applyPickerConfirm('time', new Date(2026, 11, 31, 16, 42), { dateKey: '2027-01-01', timeText: '07:00' }, morningNow),
+    ).toEqual({ dateKey: '2026-12-31', timeText: '07:11' });
+
+    expect(isValidTimeHHmm('7:11')).toBe(true);
+    expect(isValidTimeHHmm('24:00')).toBe(false);
+    expect(parseTimeMinutes('7:12')).toBe(432);
+    expect(isFutureMealDateTime({ dateKey: '2026-12-30', timeText: '23:59' }, morningNow)).toBe(false);
+    expect(isFutureMealDateTime({ dateKey: '2026-12-31', timeText: '07:10' }, morningNow)).toBe(false);
+    expect(isFutureMealDateTime({ dateKey: '2026-12-31', timeText: '07:11' }, morningNow)).toBe(false);
+    expect(isFutureMealDateTime({ dateKey: '2026-12-31', timeText: '07:12' }, morningNow)).toBe(true);
+    expect(isFutureMealDateTime({ dateKey: '2026-12-31', timeText: '7:12' }, morningNow)).toBe(true);
+    expect(isFutureMealDateTime({ dateKey: '2027-01-01', timeText: '00:00' }, morningNow)).toBe(true);
+
+    expect(clampDateKeyToToday('2027-01-01', morningNow)).toBe('2026-12-31');
+    expect(clampDateKeyToToday('2026-12-31', morningNow)).toBe('2026-12-31');
+    expect(clampDateKeyToToday('2026-12-25', morningNow)).toBe('2026-12-25');
+    expect(clampDateKeyToToday('invalid', morningNow)).toBe('2026-12-31');
   });
 });
 
@@ -141,7 +173,7 @@ describe('meal datetime picker modal presentation', () => {
     expect(source).not.toContain("justifyContent: 'flex-end'");
   });
 
-  it('uses native inline calendar for date and native AM/PM spinner for time', () => {
+  it('uses native inline calendar for date and native AM/PM spinner for time with v9 listeners', () => {
     const source = readFileSync(
       new URL('../components/MealDateTimePicker.tsx', import.meta.url),
       'utf8',
@@ -149,6 +181,13 @@ describe('meal datetime picker modal presentation', () => {
     expect(source).toContain("mode === 'date' ? 'inline' : 'spinner'");
     expect(source).toContain('pickerLocale(mode, locale)');
     expect(source).toContain('maximumDate={maximumDate}');
+    expect(source).toContain('onValueChange=');
+    expect(source).toContain('onDismiss={onCancel}');
+    const dateTimePickerBlocks = source.match(/<DateTimePicker[\s\S]*?\/>/g) ?? [];
+    expect(dateTimePickerBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const block of dateTimePickerBlocks) {
+      expect(block).not.toContain('onChange=');
+    }
     expect(pickerLocale('date', 'zh-TW')).toBe('zh-TW');
     expect(pickerLocale('time', 'zh-TW')).toBe('en-US');
   });

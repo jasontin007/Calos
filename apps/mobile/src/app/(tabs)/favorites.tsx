@@ -9,21 +9,20 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Heart, Plus, Search, X } from 'lucide-react-native';
 import type { Meal } from '@calos/shared';
 import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
 import { GlassCard } from '../../components/GlassCard';
+import { MealCategoryIcon } from '../../components/MealCategoryIcon';
 import {
   getFavoriteMeals,
   toggleFavorite,
 } from '../../db/repositories/mealsRepo';
 import { logFavoriteMeal } from '../../services/favorite-log';
-import { mealEmoji } from '../../services/meal-emoji';
 import {
   hapticLight,
   hapticMedium,
@@ -36,27 +35,24 @@ import {
   saveMealThumbnail,
 } from '../../services/image-service';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
+import { useTabBarStore } from '../../store/useTabBarStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
   RADII,
   SPACING,
   TYPOGRAPHY,
-  getMealTypeAccent,
   tabularNums,
 } from '../../theme/tokens';
 
 function FavoriteThumbnail({
   relativePath,
-  mealType,
   title,
 }: {
   relativePath: string | null;
-  mealType: string;
   title: string;
 }) {
-  const { colors, isDark } = useTheme();
-  const mealAccent = getMealTypeAccent(mealType, isDark);
+  const { colors } = useTheme();
   const uri = resolveThumbnailUri(relativePath);
   const [valid, setValid] = useState(Boolean(uri));
 
@@ -81,15 +77,7 @@ function FavoriteThumbnail({
     <View
       style={[
         styles.thumbBox,
-        valid && uri
-          ? {
-              backgroundColor: colors.bgSubtle,
-              borderColor: colors.borderSubtle,
-            }
-          : {
-              backgroundColor: mealAccent.tint,
-              borderColor: colors.borderSubtle,
-            },
+        { backgroundColor: colors.bgSubtle },
       ]}
     >
       {valid && uri ? (
@@ -100,7 +88,11 @@ function FavoriteThumbnail({
           onError={() => setValid(false)}
         />
       ) : (
-        <Text style={styles.thumbEmoji}>{mealEmoji(title)}</Text>
+        <MealCategoryIcon
+          title={title}
+          size={17}
+          color={colors.textSecondary}
+        />
       )}
     </View>
   );
@@ -115,6 +107,8 @@ export default function FavoritesScreen() {
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
+  const reportTabBarScroll = useTabBarStore((s) => s.reportScroll);
+  const expandTabBar = useTabBarStore((s) => s.expand);
   const showToast = useToastStore((s) => s.showToast);
 
   const [query, setQuery] = useState('');
@@ -127,6 +121,12 @@ export default function FavoritesScreen() {
     () => new Set()
   );
   const loggingIdsRef = useRef<Set<string>>(new Set());
+
+  useFocusEffect(
+    useCallback(() => {
+      expandTabBar();
+    }, [expandTabBar])
+  );
 
   useEffect(() => {
     if (!db) {
@@ -227,21 +227,18 @@ export default function FavoritesScreen() {
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         <BentoEntrance index={0}>
           <View style={styles.topSection}>
-            <View style={styles.headerBlock}>
-              <Text
-                style={[TYPOGRAPHY.eyebrow, { color: colors.textSecondary }]}
-              >
-                {t('favorites.eyebrow')}
-              </Text>
-              <Text
-                style={[TYPOGRAPHY.pageTitle, { color: colors.textPrimary }]}
-              >
-                {t('favorites.title')}
-              </Text>
-            </View>
+            <Text
+              style={[
+                TYPOGRAPHY.pageTitle,
+                styles.pageTitle,
+                { color: colors.textPrimary },
+              ]}
+            >
+              {t('favorites.title')}
+            </Text>
 
-            <GlassCard radius={RADII.pill} contentStyle={styles.searchBox}>
-              <Search size={18} color={colors.textSecondary} />
+            <GlassCard variant="solid" radius={12} contentStyle={styles.searchBox}>
+              <Search size={16} color={colors.textSecondary} />
               <TextInput
                 value={query}
                 onChangeText={setQuery}
@@ -273,6 +270,8 @@ export default function FavoritesScreen() {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}
         >
           {loading ? (
             <View style={styles.centerBox}>
@@ -281,17 +280,9 @@ export default function FavoritesScreen() {
           ) : favorites.length === 0 ? (
             <BentoEntrance index={1}>
               <GlassCard variant="solid" radius={18} contentStyle={styles.emptyCard}>
-                <View
-                  style={[
-                    styles.emptyIconCircle,
-                    { backgroundColor: colors.statusOverSoft },
-                  ]}
-                >
-                  <Heart size={24} color={colors.statusOver} />
-                </View>
                 {query.trim().length > 0 ? (
                   <Text
-                    style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                    style={[styles.emptyTitle, { color: colors.textSecondary }]}
                   >
                     {t('favorites.noSearchResults', { query: query.trim() })}
                   </Text>
@@ -318,131 +309,92 @@ export default function FavoritesScreen() {
             <View style={styles.list}>
               {favorites.map((meal, idx) => (
                 <BentoEntrance key={meal.id} index={1 + idx}>
-                  <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
+                  <GlassCard
+                    variant="solid"
+                    radius={16}
+                    contentStyle={styles.favRow}
+                  >
+                    <FavoriteThumbnail
+                      relativePath={meal.photoLocalUri}
+                      title={meal.title}
+                    />
+
                     <Pressable
                       onPress={() => router.push(`/meal/${meal.id}` as never)}
-                      style={styles.cardMainRow}
+                      style={styles.infoCol}
                     >
-                      <FavoriteThumbnail
-                        relativePath={meal.photoLocalUri}
-                        mealType={meal.mealType}
-                        title={meal.title}
+                      <Text
+                        style={[
+                          TYPOGRAPHY.cardTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {meal.title}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.favMeta,
+                          tabularNums(),
+                          { color: colors.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {Math.round(meal.totalCalories).toLocaleString()}{' '}
+                        {t('common.kcal')} · {t(`today.${meal.mealType}`)}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      hitSlop={6}
+                      onPress={() => void handleUnfavorite(meal.id)}
+                      style={({ pressed }) => [
+                        styles.heartBtn,
+                        { transform: [{ scale: pressed ? 0.88 : 1 }] },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('favorites.unfavoriteMealAction', {
+                        title: meal.title,
+                      })}
+                    >
+                      <Heart
+                        size={16}
+                        color={colors.macroFat}
+                        fill={colors.macroFat}
                       />
-
-                      <View style={styles.infoCol}>
-                        <Text
-                          style={[
-                            TYPOGRAPHY.cardTitle,
-                            { color: colors.textPrimary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {meal.title}
-                        </Text>
-                        <Text
-                          style={[
-                            TYPOGRAPHY.caption,
-                            tabularNums(),
-                            { color: colors.textSecondary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {t('favorites.itemsCount', {
-                            count: meal.items.length,
-                          })}{' '}
-                          · {t('common.proteinShort')}{' '}
-                          {Math.round(meal.totalProteinG)}g ·{' '}
-                          {t('common.carbsShort')}{' '}
-                          {Math.round(meal.totalCarbsG)}g ·{' '}
-                          {t('common.fatShort')} {Math.round(meal.totalFatG)}g
-                        </Text>
-                      </View>
-
-                      <View style={styles.rightCluster}>
-                        <View style={styles.kcalCol}>
-                          <Text
-                            style={[
-                              styles.kcalNum,
-                              tabularNums(),
-                              { color: colors.textPrimary },
-                            ]}
-                          >
-                            {Math.round(meal.totalCalories)}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.kcalUnit,
-                              { color: colors.textSecondary },
-                            ]}
-                          >
-                            {t('common.kcal')}
-                          </Text>
-                        </View>
-
-                        <Pressable
-                          hitSlop={8}
-                          onPress={() => void handleUnfavorite(meal.id)}
-                          style={({ pressed }) => [
-                            styles.heartBtn,
-                            { transform: [{ scale: pressed ? 0.88 : 1 }] },
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel={t('today.favoriteRemoved')}
-                        >
-                          <Heart
-                            size={20}
-                            color={colors.statusOver}
-                            fill={colors.statusOver}
-                          />
-                        </Pressable>
-                      </View>
                     </Pressable>
 
                     <Pressable
                       disabled={loggingIds.has(meal.id)}
                       onPress={() => void handleLogAgain(meal)}
                       accessibilityRole="button"
-                      accessibilityLabel={t('favorites.logNow')}
+                      accessibilityLabel={t('favorites.logMealAction', {
+                        title: meal.title,
+                      })}
                       accessibilityState={{
                         disabled: loggingIds.has(meal.id),
                       }}
                       style={({ pressed }) => [
-                        styles.logAgainBtnWrap,
+                        styles.quickPlusBtn,
                         {
+                          backgroundColor: colors.bgSubtle,
                           opacity: loggingIds.has(meal.id)
                             ? 0.55
                             : pressed
-                              ? 0.9
+                              ? 0.84
                               : 1,
-                          transform: [{ scale: pressed ? 0.97 : 1 }],
+                          transform: [{ scale: pressed ? 0.92 : 1 }],
                         },
                       ]}
                     >
-                      <LinearGradient
-                        colors={[colors.brandPrimary, colors.brandSecondary]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.logAgainBtn}
-                      >
-                        {loggingIds.has(meal.id) ? (
-                          <ActivityIndicator
-                            size="small"
-                            color={colors.textInverse}
-                          />
-                        ) : (
-                          <>
-                            <Plus size={16} color={colors.textInverse} />
-                            <Text
-                              style={[
-                                styles.logAgainText,
-                                { color: colors.textInverse },
-                              ]}
-                            >
-                              {t('favorites.logNow')}
-                            </Text>
-                          </>
-                        )}
-                      </LinearGradient>
+                      {loggingIds.has(meal.id) ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={colors.textPrimary}
+                        />
+                      ) : (
+                        <Plus size={17} color={colors.textPrimary} />
+                      )}
                     </Pressable>
                   </GlassCard>
                 </BentoEntrance>
@@ -463,33 +415,32 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   topSection: {
-    paddingHorizontal: 12,
-    paddingTop: 6,
+    paddingHorizontal: 16,
+    paddingTop: 8,
     paddingBottom: 6,
-    gap: 10,
+    gap: 12,
   },
-  headerBlock: {
-    gap: 2,
+  pageTitle: {
     paddingHorizontal: 2,
   },
   searchBox: {
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingHorizontal: 12,
     gap: SPACING.sm,
   },
   searchInput: {
     flex: 1,
     fontSize: 15,
-    paddingVertical: 2,
+    paddingVertical: 6,
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingHorizontal: 16,
+    paddingTop: 6,
     paddingBottom: 126,
   },
   centerBox: {
@@ -497,44 +448,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   emptyCard: {
-    padding: SPACING.xxl,
+    padding: 22,
     alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  emptyIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: RADII.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.xs,
+    gap: 6,
   },
   emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     textAlign: 'center',
   },
   emptySubtitle: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
   },
   list: {
-    gap: 10,
+    gap: 8,
   },
-  card: {
-    padding: 13,
-    gap: 11,
-  },
-  cardMainRow: {
+  favRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 12,
     gap: 12,
   },
   thumbBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 15,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -544,58 +485,27 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  thumbEmoji: {
-    fontSize: 24,
-  },
   infoCol: {
     flex: 1,
-    gap: 3,
+    gap: 2,
     minWidth: 0,
   },
-  rightCluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flexShrink: 0,
-  },
-  kcalCol: {
-    alignItems: 'flex-end',
-  },
-  kcalNum: {
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: -0.4,
-    lineHeight: 21,
-  },
-  kcalUnit: {
-    fontSize: 11,
-    fontWeight: '600',
-    lineHeight: 13,
-  },
-  macroText: {
+  favMeta: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   heartBtn: {
-    padding: 4,
-  },
-  logAgainBtnWrap: {
-    alignSelf: 'flex-end',
-    borderRadius: RADII.pill,
-    overflow: 'hidden',
-  },
-  logAgainBtn: {
-    flexDirection: 'row',
+    width: 30,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    minWidth: 92,
-    paddingHorizontal: 16,
-    paddingVertical: SPACING.sm + 1,
-    borderRadius: RADII.pill,
   },
-  logAgainText: {
-    fontSize: 14,
-    fontWeight: '700',
+  quickPlusBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
 });

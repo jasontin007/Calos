@@ -1,3 +1,4 @@
+import React from 'react';
 import { vi } from 'vitest';
 
 vi.mock('react-native', () => ({
@@ -68,4 +69,33 @@ vi.mock('expo-document-picker', () => ({
 
 vi.mock('@react-native-community/datetimepicker', () => ({
   default: () => null,
+}));
+
+vi.mock('expo-glass-effect', () => ({
+  GlassView: ({
+    children,
+    style,
+  }: {
+    children?: React.ReactNode;
+    style?: unknown;
+  }) => {
+    void style;
+    return React.createElement('div', { 'data-expo': 'GlassView' }, children);
+  },
+  GlassContainer: ({
+    children,
+    style,
+  }: {
+    children?: React.ReactNode;
+    style?: unknown;
+  }) => {
+    void style;
+    return React.createElement(
+      'div',
+      { 'data-expo': 'GlassContainer' },
+      children
+    );
+  },
+  isLiquidGlassAvailable: () => false,
+  isGlassEffectAPIAvailable: () => false,
 }));

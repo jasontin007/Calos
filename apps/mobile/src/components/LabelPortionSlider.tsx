@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PanResponder,
   StyleSheet,
@@ -6,8 +6,15 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeProvider';
-import { RADII, tabularNums } from '../theme/tokens';
+import { MOTION_SPRING_SNAP, RADII, tabularNums } from '../theme/tokens';
 import {
   SLIDER_THUMB_RADIUS,
   sliderCenterX,
@@ -46,8 +53,20 @@ export function LabelPortionSlider({
   tickLabels = [],
 }: LabelPortionSliderProps) {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const [trackWidth, setTrackWidth] = useState(0);
   const trackWidthRef = useRef(0);
+  const thumbScale = useSharedValue(1);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(thumbScale);
+    };
+  }, [thumbScale]);
+
+  const thumbAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: thumbScale.value }],
+  }));
 
   const ratio = sliderRatioForValue(value, min, max);
 
@@ -68,16 +87,28 @@ export function LabelPortionSlider({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: (event) => {
+          if (!reducedMotion) {
+            cancelAnimation(thumbScale);
+            thumbScale.value = withSpring(1.18, MOTION_SPRING_SNAP);
+          }
           onChange(valueFromX(event.nativeEvent.locationX));
         },
         onPanResponderMove: (event) => {
           onChange(valueFromX(event.nativeEvent.locationX));
         },
+        onPanResponderRelease: () => {
+          cancelAnimation(thumbScale);
+          thumbScale.value = withSpring(1, MOTION_SPRING_SNAP);
+        },
+        onPanResponderTerminate: () => {
+          cancelAnimation(thumbScale);
+          thumbScale.value = withSpring(1, MOTION_SPRING_SNAP);
+        },
       }),
     // valueFromX reads refs/props captured per render; recreate when the
     // range or callback changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [min, max, step, onChange, value]
+    [min, max, step, onChange, value, reducedMotion, thumbScale]
   );
 
   const handleLayout = (event: LayoutChangeEvent) => {
@@ -139,7 +170,7 @@ export function LabelPortionSlider({
               />
             );
           })}
-      <View
+      <Animated.View
         pointerEvents="none"
         style={[
           styles.thumb,
@@ -151,6 +182,7 @@ export function LabelPortionSlider({
                 ? sliderCenterX(ratio, trackWidth) - SLIDER_THUMB_RADIUS
                 : 0,
           },
+          thumbAnimStyle,
         ]}
       />
     </View>

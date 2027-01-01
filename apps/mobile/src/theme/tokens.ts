@@ -11,6 +11,8 @@ export interface ThemeColors {
   brandPrimary: string;
   brandSecondary: string;
   brandPrimarySoft: string;
+  ringStart: string;
+  ringEnd: string;
   macroProtein: string;
   macroCarbs: string;
   macroFat: string;
@@ -26,6 +28,20 @@ export interface ThemeColors {
   glassActivePill: string;
   glassShadow: string;
   tabBarGlass: string;
+  lgOrbBg: string;
+  lgOrbInk: string;
+  lgTabInk: string;
+  lgTabActiveInk: string;
+  lgToastBg: string;
+  lgToastInk: string;
+  lgToastOpaqueBg: string;
+  lgToastActionInk: string;
+  lgToastActionBg: string;
+  lgToastActionBorder: string;
+  lgToastNativeActionInk: string;
+  lgLensBorder: string;
+  ctaBg: string;
+  ctaInk: string;
   macroTrack: string;
   orbA: string;
   orbB: string;
@@ -33,104 +49,135 @@ export interface ThemeColors {
 }
 
 export const LIGHT_COLORS: ThemeColors = {
-  bgCanvas: '#ECF5F7',
+  bgCanvas: '#F6F7F8',
   bgSurface: '#FFFFFF',
-  bgSubtle: '#E2EFF2',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
+  bgSubtle: '#ECEDEF',
+  textPrimary: '#11161D',
+  textSecondary: '#525B68',
   textInverse: '#FFFFFF',
-  borderSubtle: '#D4E4E8',
-  brandPrimary: '#10B981',
-  brandSecondary: '#0EA5E9',
-  brandPrimarySoft: '#D1FAE5',
-  macroProtein: '#38BDF8',
-  macroCarbs: '#F59E0B',
-  macroFat: '#FB7185',
-  statusOver: '#F43F5E',
-  statusOverSoft: '#FFE4E6',
-  statusWarning: '#D97706',
-  statusWarningSoft: '#FEF3C7',
-  glassSurface: 'rgba(255, 255, 255, 0.68)',
-  glassSurfaceStrong: 'rgba(255, 255, 255, 0.84)',
-  glassInner: 'rgba(255, 255, 255, 0.54)',
-  glassBorder: 'rgba(255, 255, 255, 0.88)',
-  glassSpecularRim: 'rgba(255, 255, 255, 0.96)',
-  glassActivePill: 'rgba(16, 185, 129, 0.14)',
-  glassShadow: 'rgba(15, 23, 42, 0.07)',
-  tabBarGlass: 'rgba(255, 255, 255, 0.82)',
-  macroTrack: 'rgba(15, 23, 42, 0.08)',
-  orbA: 'rgba(16, 185, 129, 0.30)',
-  orbB: 'rgba(14, 165, 233, 0.28)',
-  orbC: 'rgba(251, 191, 36, 0.18)',
+  borderSubtle: 'rgba(17, 22, 29, 0.085)',
+  brandPrimary: '#076E4A',
+  brandSecondary: '#0E9F6E',
+  brandPrimarySoft: 'rgba(10, 126, 86, 0.10)',
+  ringStart: '#0E9F6E',
+  ringEnd: '#14B08A',
+  macroProtein: '#0369A1',
+  macroCarbs: '#B45309',
+  macroFat: '#C81942',
+  statusOver: '#B91C1C',
+  statusOverSoft: 'rgba(185, 28, 28, 0.10)',
+  statusWarning: '#92400E',
+  statusWarningSoft: 'rgba(180, 83, 9, 0.10)',
+  glassSurface: 'rgba(255, 255, 255, 0.72)',
+  glassSurfaceStrong: 'rgba(255, 255, 255, 0.88)',
+  glassInner: 'rgba(17, 22, 29, 0.038)',
+  glassBorder: 'rgba(17, 22, 29, 0.11)',
+  glassSpecularRim: 'rgba(255, 255, 255, 0.94)',
+  glassActivePill: 'rgba(255, 255, 255, 0.92)',
+  glassShadow: 'rgba(17, 22, 29, 0.07)',
+  tabBarGlass: 'rgba(250, 252, 251, 0.72)',
+  lgOrbBg: 'rgba(250, 252, 251, 0.78)',
+  lgOrbInk: '#11161D',
+  lgTabInk: '#434C59',
+  lgTabActiveInk: '#076E4A',
+  lgToastBg: 'rgba(20, 25, 35, 0.88)',
+  lgToastInk: '#F8FAFC',
+  lgToastOpaqueBg: '#141923',
+  lgToastActionInk: '#6EE7B7',
+  lgToastActionBg: 'rgba(110, 231, 183, 0.16)',
+  lgToastActionBorder: 'rgba(110, 231, 183, 0.55)',
+  lgToastNativeActionInk: '#045D3E',
+  lgLensBorder: 'rgba(17, 22, 29, 0.08)',
+  ctaBg: '#11161D',
+  ctaInk: '#FFFFFF',
+  macroTrack: 'rgba(17, 22, 29, 0.08)',
+  orbA: 'rgba(14, 159, 110, 0.05)',
+  orbB: 'rgba(2, 132, 199, 0.04)',
+  orbC: 'rgba(17, 22, 29, 0.025)',
 };
 
 export const DARK_COLORS: ThemeColors = {
-  bgCanvas: '#08101C',
-  bgSurface: '#111A2C',
-  bgSubtle: '#1A2740',
-  textPrimary: '#F8FAFC',
-  textSecondary: '#94A3B8',
-  textInverse: '#08101C',
-  borderSubtle: '#22334D',
+  bgCanvas: '#0B0E13',
+  bgSurface: '#141923',
+  bgSubtle: '#1D2432',
+  textPrimary: '#F3F5F8',
+  textSecondary: '#9AA5B4',
+  textInverse: '#0B0E13',
+  borderSubtle: 'rgba(243, 245, 248, 0.10)',
   brandPrimary: '#34D399',
-  brandSecondary: '#38BDF8',
-  brandPrimarySoft: '#10352B',
+  brandSecondary: '#2DD4BF',
+  brandPrimarySoft: 'rgba(52, 211, 153, 0.16)',
+  ringStart: '#34D399',
+  ringEnd: '#2DD4BF',
   macroProtein: '#38BDF8',
   macroCarbs: '#FBBF24',
   macroFat: '#FB7185',
-  statusOver: '#FB7185',
-  statusOverSoft: '#3D1922',
+  statusOver: '#F87171',
+  statusOverSoft: 'rgba(248, 113, 113, 0.16)',
   statusWarning: '#FBBF24',
-  statusWarningSoft: '#382B12',
-  glassSurface: 'rgba(17, 26, 44, 0.64)',
-  glassSurfaceStrong: 'rgba(15, 23, 40, 0.82)',
-  glassInner: 'rgba(255, 255, 255, 0.06)',
-  glassBorder: 'rgba(255, 255, 255, 0.13)',
-  glassSpecularRim: 'rgba(255, 255, 255, 0.24)',
-  glassActivePill: 'rgba(52, 211, 153, 0.18)',
-  glassShadow: 'rgba(0, 0, 0, 0.42)',
-  tabBarGlass: 'rgba(13, 21, 37, 0.84)',
-  macroTrack: 'rgba(255, 255, 255, 0.11)',
-  orbA: 'rgba(16, 185, 129, 0.34)',
-  orbB: 'rgba(14, 165, 233, 0.30)',
-  orbC: 'rgba(99, 102, 241, 0.22)',
+  statusWarningSoft: 'rgba(251, 191, 36, 0.16)',
+  glassSurface: 'rgba(28, 35, 49, 0.68)',
+  glassSurfaceStrong: 'rgba(22, 28, 40, 0.86)',
+  glassInner: 'rgba(255, 255, 255, 0.055)',
+  glassBorder: 'rgba(255, 255, 255, 0.14)',
+  glassSpecularRim: 'rgba(255, 255, 255, 0.28)',
+  glassActivePill: 'rgba(255, 255, 255, 0.15)',
+  glassShadow: 'rgba(0, 0, 0, 0.45)',
+  tabBarGlass: 'rgba(26, 33, 46, 0.70)',
+  lgOrbBg: 'rgba(32, 42, 56, 0.74)',
+  lgOrbInk: '#F3F5F8',
+  lgTabInk: '#C3CCD8',
+  lgTabActiveInk: '#4ADEB0',
+  lgToastBg: 'rgba(243, 245, 248, 0.92)',
+  lgToastInk: '#0B0E13',
+  lgToastOpaqueBg: '#F3F5F8',
+  lgToastActionInk: '#045D3E',
+  lgToastActionBg: 'rgba(4, 93, 62, 0.11)',
+  lgToastActionBorder: 'rgba(4, 93, 62, 0.42)',
+  lgToastNativeActionInk: '#34D399',
+  lgLensBorder: 'rgba(255, 255, 255, 0.20)',
+  ctaBg: '#F3F5F8',
+  ctaInk: '#0B0E13',
+  macroTrack: 'rgba(243, 245, 248, 0.11)',
+  orbA: 'rgba(52, 211, 153, 0.07)',
+  orbB: 'rgba(45, 212, 191, 0.05)',
+  orbC: 'rgba(148, 163, 184, 0.04)',
 };
 
 export const TYPOGRAPHY = {
   eyebrow: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
-    lineHeight: 15,
+    fontSize: 12.5,
+    fontWeight: '500',
+    letterSpacing: 0.1,
+    lineHeight: 16,
   } as TextStyle,
   pageTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.8,
-    lineHeight: 33,
+    fontSize: 24,
+    fontWeight: '700',
+    letterSpacing: -0.6,
+    lineHeight: 28,
   } as TextStyle,
   heroNumber: {
-    fontSize: 34,
-    fontWeight: '800',
-    letterSpacing: -1.3,
-    lineHeight: 38,
+    fontSize: 44,
+    fontWeight: '700',
+    letterSpacing: -1.7,
+    lineHeight: 46,
   } as TextStyle,
   kpiNumber: {
-    fontSize: 23,
-    fontWeight: '800',
-    letterSpacing: -0.6,
-    lineHeight: 27,
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.55,
+    lineHeight: 26,
   } as TextStyle,
   sectionTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.25,
-    lineHeight: 21,
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    lineHeight: 20,
   } as TextStyle,
   cardTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '600',
     letterSpacing: -0.15,
     lineHeight: 20,
   } as TextStyle,
@@ -141,13 +188,13 @@ export const TYPOGRAPHY = {
   } as TextStyle,
   caption: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontWeight: '500',
     lineHeight: 17,
   } as TextStyle,
   micro: {
     fontSize: 11.5,
-    fontWeight: '700',
-    letterSpacing: 0.25,
+    fontWeight: '500',
+    letterSpacing: 0.1,
     lineHeight: 15,
   } as TextStyle,
 } as const;
@@ -161,7 +208,7 @@ export function getMealTypeAccent(
   switch (mealType) {
     case 'breakfast':
       return {
-        accent: isDark ? '#FBBF24' : '#D97706',
+        accent: isDark ? '#FBBF24' : '#B45309',
         tint: isDark ? 'rgba(251, 191, 36, 0.16)' : 'rgba(245, 158, 11, 0.13)',
       };
     case 'lunch':
@@ -171,7 +218,7 @@ export function getMealTypeAccent(
       };
     case 'dinner':
       return {
-        accent: isDark ? '#38BDF8' : '#0284C7',
+        accent: isDark ? '#38BDF8' : '#0369A1',
         tint: isDark ? 'rgba(56, 189, 248, 0.16)' : 'rgba(14, 165, 233, 0.13)',
       };
     default:
@@ -218,6 +265,29 @@ export const BENTO_SPRING_CLAMPED = {
   stiffness: 220,
   mass: 0.9,
   overshootClamping: true,
+} as const;
+
+export const MOTION_SPRING_SNAP = {
+  damping: 28,
+  stiffness: 360,
+  mass: 0.85,
+  overshootClamping: true,
+} as const;
+
+export const MOTION_SPRING_FLOW = {
+  damping: 26,
+  stiffness: 220,
+  mass: 0.9,
+  overshootClamping: true,
+} as const;
+
+export const MOTION_BEZIER_OUT = [0.22, 1, 0.36, 1] as const;
+
+export const MOTION_DURATION = {
+  fast: 160,
+  normal: 220,
+  number: 280,
+  ring: 420,
 } as const;
 
 export const TABULAR_NUMS_STYLE: TextStyle = {

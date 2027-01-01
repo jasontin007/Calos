@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -18,55 +18,64 @@ import Svg, {
 } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { isCompliantDay } from '@calos/shared';
-import { hapticSuccess } from '../services/haptics';
+import { hapticLight, hapticSuccess } from '../services/haptics';
 import { useToastStore } from '../store/useToastStore';
+import { computeCubicBezierProgress } from '../theme/motion';
 import { useTheme } from '../theme/ThemeProvider';
 import {
-  BENTO_SPRING,
-  BENTO_SPRING_CLAMPED,
-  RADII,
+  MOTION_DURATION,
+  MOTION_SPRING_FLOW,
   SPACING,
   TYPOGRAPHY,
   tabularNums,
 } from '../theme/tokens';
-import { GlassCard } from './GlassCard';
+import { RollingNumber } from './RollingNumber';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+export const GOAL_ACHIEVED_TOAST_KEY = 'calorie-ring:goal-achieved';
 
 export interface CalorieRingProps {
   consumed: number;
   target: number;
   dateKey?: string;
+  activeDateKey?: string;
   size?: number;
   strokeWidth?: number;
   layout?: 'horizontal' | 'vertical';
 }
 
 /**
- * Animated dual-tone Liquid Glass calorie ring with Bento spring arc sweep,
- * rolling numeric counter, and a one-time celebration ripple on goal reach.
+ * Animated dual-tone OKLCH calorie ring with Flagship calm horizontal layout,
+ * odometer numeric rolling, tap-to-replay sweep, over-target red fade, and
+ * a one-time celebration ripple when crossing into the compliant band.
  */
 export function CalorieRing({
   consumed,
   target,
   dateKey,
+  activeDateKey,
   size,
   strokeWidth,
   layout = 'horizontal',
 }: CalorieRingProps) {
+  const effectiveSelectedDateKey = activeDateKey ?? dateKey;
   const isHorizontal = layout === 'horizontal';
-  const resolvedSize = size ?? (isHorizontal ? 154 : 196);
-  const resolvedStroke = strokeWidth ?? (isHorizontal ? 13 : 15);
+  const resolvedSize = size ?? (isHorizontal ? 112 : 186);
+  const resolvedStroke = strokeWidth ?? (isHorizontal ? 9 : 14);
   const { colors } = useTheme();
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const showToast = useToastStore((s) => s.showToast);
+  const dismissToastByKey = useToastStore((s) => s.dismissToastByKey);
+  const rawGradientId = useId();
+  const gradientId = `calorieRingGrad-${rawGradientId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const safeTarget = Math.max(1, target);
   const safeConsumed = Math.max(0, consumed);
   const isOver = safeConsumed > safeTarget;
   const remaining = Math.round(Math.max(0, safeTarget - safeConsumed));
   const overBy = Math.round(Math.max(0, safeConsumed - safeTarget));
+  const rawPct = Math.round((safeConsumed / safeTarget) * 100);
   const progress = Math.min(1, safeConsumed / safeTarget);
   const targetDisplayVal = isOver ? overBy : remaining;
 
@@ -80,70 +89,112 @@ export function CalorieRing({
   const rippleScaleSv = useSharedValue(0.92);
   const rippleOpacitySv = useSharedValue(0);
 
-  const [displayNumber, setDisplayNumber] = useState(targetDisplayVal);
-  const displayNumberRef = useRef(targetDisplayVal);
+  const [replayCount, setReplayCount] = useState(0);
+  const lastHandledReplayRef = useRef(0);
+  const [webDashOffset, setWebDashOffset] = useState(targetDashoffset);
+  const webDashOffsetRef = useRef(targetDashoffset);
+
   const prevComplianceRef = useRef<{
     dateKey: string | undefined;
     compliant: boolean;
     consumed: number;
   } | null>(null);
+  const latestRingStateRef = useRef<{
+    mounted: boolean;
+    dateKey: string | undefined;
+    selectedDateKey: string | undefined;
+    consumed: number;
+    target: number;
+  }>({
+    mounted: false,
+    dateKey,
+    selectedDateKey: effectiveSelectedDateKey,
+    consumed: safeConsumed,
+    target: safeTarget,
+  });
+  latestRingStateRef.current = {
+    mounted: latestRingStateRef.current.mounted,
+    dateKey,
+    selectedDateKey: effectiveSelectedDateKey,
+    consumed: safeConsumed,
+    target: safeTarget,
+  };
 
   useEffect(() => {
+    if (effectiveSelectedDateKey !== dateKey) {
+      dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
+    }
+  }, [effectiveSelectedDateKey, dateKey, dismissToastByKey]);
+
+  useEffect(() => {
+    latestRingStateRef.current.mounted = true;
+    return () => {
+      latestRingStateRef.current.mounted = false;
+      dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
+    };
+  }, [dismissToastByKey]);
+
+  useEffect(() => {
+    const isReplay = replayCount !== lastHandledReplayRef.current;
+    lastHandledReplayRef.current = replayCount;
+    if (Platform.OS === 'web') {
+      if (
+        reducedMotion ||
+        (!isReplay && Math.abs(webDashOffsetRef.current - targetDashoffset) < 0.1)
+      ) {
+        webDashOffsetRef.current = targetDashoffset;
+        setWebDashOffset(targetDashoffset);
+        return;
+      }
+
+      const startOffset = isReplay ? circumference : webDashOffsetRef.current;
+      webDashOffsetRef.current = startOffset;
+      const startTime = Date.now();
+      let rafId = 0;
+
+      const tick = () => {
+        const tNorm = Math.min(1, (Date.now() - startTime) / MOTION_DURATION.ring);
+        const eased = computeCubicBezierProgress(tNorm);
+        const nextOffset = startOffset + (targetDashoffset - startOffset) * eased;
+        webDashOffsetRef.current = nextOffset;
+        setWebDashOffset(nextOffset);
+        if (tNorm < 1) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          webDashOffsetRef.current = targetDashoffset;
+          setWebDashOffset(targetDashoffset);
+        }
+      };
+
+      rafId = requestAnimationFrame(tick);
+      return () => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+        }
+      };
+    }
+
     cancelAnimation(dashOffsetSv);
     if (reducedMotion) {
       dashOffsetSv.value = withTiming(targetDashoffset, { duration: 180 });
     } else {
-      const springConfig =
-        progress <= 0 || progress >= 1 ? BENTO_SPRING_CLAMPED : BENTO_SPRING;
-      dashOffsetSv.value = withSpring(targetDashoffset, springConfig);
+      if (isReplay) {
+        dashOffsetSv.value = circumference;
+      }
+      dashOffsetSv.value = withSpring(targetDashoffset, MOTION_SPRING_FLOW);
     }
-  }, [targetDashoffset, progress, reducedMotion, dashOffsetSv]);
+  }, [targetDashoffset, circumference, reducedMotion, dashOffsetSv, replayCount]);
 
   useEffect(() => {
     overOpacitySv.value = withTiming(isOver ? 1 : 0, { duration: 260 });
   }, [isOver, overOpacitySv]);
 
   useEffect(() => {
-    if (reducedMotion) {
-      displayNumberRef.current = targetDisplayVal;
-      setDisplayNumber(targetDisplayVal);
+    if (effectiveSelectedDateKey !== dateKey) {
+      dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
       return;
     }
 
-    const startVal = displayNumberRef.current;
-    if (startVal === targetDisplayVal) {
-      return;
-    }
-
-    const startTime = Date.now();
-    const durationMs = 460;
-    let rafId = 0;
-
-    const tick = () => {
-      const elapsed = Date.now() - startTime;
-      const tNorm = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - tNorm, 3);
-      const nextVal = Math.round(startVal + (targetDisplayVal - startVal) * eased);
-      displayNumberRef.current = nextVal;
-      setDisplayNumber(nextVal);
-      if (tNorm < 1) {
-        rafId = requestAnimationFrame(tick);
-      } else {
-        displayNumberRef.current = targetDisplayVal;
-        setDisplayNumber(targetDisplayVal);
-      }
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-      }
-    };
-  }, [targetDisplayVal, reducedMotion]);
-
-  // Goal-achieved ripple celebration on non-compliant -> compliant transition for same date
-  useEffect(() => {
     const nowCompliant = isCompliantDay(
       {
         totalCalories: safeConsumed,
@@ -154,6 +205,9 @@ export function CalorieRing({
 
     const prev = prevComplianceRef.current;
     if (!prev || prev.dateKey !== dateKey) {
+      if (prev && prev.dateKey !== dateKey) {
+        dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
+      }
       prevComplianceRef.current = {
         dateKey,
         compliant: nowCompliant,
@@ -168,11 +222,31 @@ export function CalorieRing({
         compliant: true,
         consumed: safeConsumed,
       };
+      const celebrationDateKey = dateKey;
       hapticSuccess();
       showToast({
+        key: GOAL_ACHIEVED_TOAST_KEY,
         message: t('today.goalAchieved'),
         tone: 'success',
         durationMs: 2600,
+        shouldDisplay: () => {
+          const latest = latestRingStateRef.current;
+          if (
+            !latest.mounted ||
+            latest.dateKey !== celebrationDateKey ||
+            latest.selectedDateKey !== celebrationDateKey ||
+            latest.selectedDateKey !== latest.dateKey
+          ) {
+            return false;
+          }
+          return isCompliantDay(
+            {
+              totalCalories: latest.consumed,
+              mealCount: latest.consumed > 0 ? 1 : 0,
+            },
+            latest.target
+          );
+        },
       });
 
       if (!reducedMotion) {
@@ -190,6 +264,9 @@ export function CalorieRing({
         });
       }
     } else {
+      if (!nowCompliant) {
+        dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
+      }
       prevComplianceRef.current = {
         dateKey,
         compliant: nowCompliant,
@@ -200,10 +277,12 @@ export function CalorieRing({
     safeConsumed,
     safeTarget,
     dateKey,
+    effectiveSelectedDateKey,
     reducedMotion,
     rippleScaleSv,
     rippleOpacitySv,
     showToast,
+    dismissToastByKey,
     t,
   ]);
 
@@ -224,7 +303,16 @@ export function CalorieRing({
     transform: [{ scale: rippleScaleSv.value }],
   }));
 
+  const handleReplay = () => {
+    if (reducedMotion || progress <= 0) {
+      return;
+    }
+    hapticLight();
+    setReplayCount((prev) => prev + 1);
+  };
+
   const activeColor = isOver ? colors.statusOver : colors.textPrimary;
+  const pctLabel = `${Math.min(999, Math.max(0, rawPct))}%`;
 
   return (
     <View
@@ -233,10 +321,17 @@ export function CalorieRing({
         isHorizontal ? styles.containerHorizontal : styles.containerVertical,
       ]}
     >
-      <View
-        style={[
+      <Pressable
+        onPress={handleReplay}
+        accessibilityRole="button"
+        accessibilityLabel={`${Math.round(safeConsumed)} / ${Math.round(safeTarget)} ${t('common.kcal')}`}
+        style={({ pressed }) => [
           styles.ringWrapper,
-          { width: resolvedSize, height: resolvedSize },
+          {
+            width: resolvedSize,
+            height: resolvedSize,
+            transform: [{ scale: pressed && !reducedMotion ? 0.97 : 1 }],
+          },
         ]}
       >
         <Animated.View
@@ -247,7 +342,7 @@ export function CalorieRing({
               width: resolvedSize,
               height: resolvedSize,
               borderRadius: resolvedSize / 2,
-              borderColor: colors.brandPrimary,
+              borderColor: colors.ringStart,
             },
             rippleStyle,
           ]}
@@ -256,14 +351,14 @@ export function CalorieRing({
         <Svg width={resolvedSize} height={resolvedSize}>
           <Defs>
             <SvgLinearGradient
-              id="calorieRingGrad"
+              id={gradientId}
               x1="0%"
               y1="0%"
               x2="100%"
               y2="100%"
             >
-              <Stop offset="0%" stopColor={colors.brandPrimary} />
-              <Stop offset="100%" stopColor={colors.brandSecondary} />
+              <Stop offset="0%" stopColor={colors.ringStart} />
+              <Stop offset="100%" stopColor={colors.ringEnd} />
             </SvgLinearGradient>
           </Defs>
 
@@ -275,19 +370,34 @@ export function CalorieRing({
             strokeWidth={resolvedStroke}
             fill="none"
           />
-          <AnimatedCircle
-            cx={center}
-            cy={center}
-            r={radius}
-            stroke="url(#calorieRingGrad)"
-            strokeWidth={resolvedStroke}
-            fill="none"
-            strokeDasharray={`${circumference} ${circumference}`}
-            animatedProps={animatedProgressProps}
-            strokeLinecap="round"
-            rotation={-90}
-            origin={`${center}, ${center}`}
-          />
+          {Platform.OS === 'web' ? (
+            <Circle
+              cx={center}
+              cy={center}
+              r={radius}
+              stroke={`url(#${gradientId})`}
+              strokeWidth={resolvedStroke}
+              fill="none"
+              strokeDasharray={`${circumference} ${circumference}`}
+              strokeDashoffset={Math.max(0, Math.min(circumference, webDashOffset))}
+              strokeOpacity={webDashOffset >= circumference - 0.5 ? 0 : 1}
+              strokeLinecap="round"
+              transform={`rotate(-90, ${center}, ${center})`}
+            />
+          ) : (
+            <AnimatedCircle
+              cx={center}
+              cy={center}
+              r={radius}
+              stroke={`url(#${gradientId})`}
+              strokeWidth={resolvedStroke}
+              fill="none"
+              strokeDasharray={`${circumference} ${circumference}`}
+              animatedProps={animatedProgressProps}
+              strokeLinecap="round"
+              transform={`rotate(-90, ${center}, ${center})`}
+            />
+          )}
         </Svg>
 
         <Animated.View
@@ -305,8 +415,7 @@ export function CalorieRing({
               strokeDasharray={`${circumference} ${circumference}`}
               strokeDashoffset={0}
               strokeLinecap="round"
-              rotation={-90}
-              origin={`${center}, ${center}`}
+              transform={`rotate(-90, ${center}, ${center})`}
             />
           </Svg>
         </Animated.View>
@@ -314,89 +423,84 @@ export function CalorieRing({
         <View style={styles.centerContent}>
           <Text
             style={[
-              isHorizontal ? TYPOGRAPHY.heroNumber : styles.mainValueVertical,
+              styles.ringPct,
               tabularNums(),
-              { color: activeColor },
+              { color: isOver ? colors.statusOver : colors.textPrimary },
             ]}
           >
-            {displayNumber}
+            {pctLabel}
           </Text>
           <Text
             style={[
-              TYPOGRAPHY.micro,
-              styles.statusLabel,
-              { color: isOver ? colors.statusOver : colors.textSecondary },
+              styles.ringPctSub,
+              { color: colors.textSecondary },
             ]}
-            numberOfLines={1}
           >
-            {isOver ? t('today.overBy') : t('today.remaining')}{' '}
+            {isOver ? t('today.ringOver') : t('today.ringDone')}
+          </Text>
+        </View>
+      </Pressable>
+
+      <View style={isHorizontal ? styles.statsColumn : styles.statsCentered}>
+        <Text
+          style={[
+            TYPOGRAPHY.caption,
+            { color: isOver ? colors.statusOver : colors.textSecondary },
+          ]}
+          numberOfLines={1}
+        >
+          {isOver ? t('today.overBy') : t('today.remaining')}
+        </Text>
+
+        <View style={styles.heroValueRow}>
+          <RollingNumber
+            value={targetDisplayVal}
+            format={(v) => Math.round(v).toLocaleString('en-US')}
+            instantKey={isOver ? 'over' : 'remaining'}
+            durationMs={MOTION_DURATION.number}
+            style={[
+              isHorizontal ? TYPOGRAPHY.heroNumber : styles.mainValueVertical,
+              { color: activeColor },
+            ]}
+          />
+          <Text
+            style={[
+              TYPOGRAPHY.caption,
+              styles.heroUnit,
+              { color: colors.textSecondary },
+            ]}
+          >
             {t('common.kcal')}
           </Text>
         </View>
-      </View>
 
-      <View
-        style={isHorizontal ? styles.statsColumn : styles.statsRow}
-      >
-        <GlassCard
-          variant="soft"
-          radius={RADII.lg}
-          style={isHorizontal ? styles.kpiCardWrap : styles.kpiCardRowWrap}
-          contentStyle={styles.kpiTileContent}
-        >
+        <View style={[styles.metaDivider, { backgroundColor: colors.borderSubtle }]} />
+
+        <View style={isHorizontal ? styles.metaWrap : styles.metaRow}>
           <Text
             style={[
-              TYPOGRAPHY.micro,
+              styles.metaLine,
+              tabularNums(),
               { color: colors.textSecondary },
             ]}
           >
-            {t('today.consumed')}
+            {t('today.consumed')}{' '}
+            <Text style={[styles.metaStrong, { color: isOver ? colors.statusOver : colors.textPrimary }]}>
+              {Math.round(safeConsumed).toLocaleString()}
+            </Text>
+            {' /'}
           </Text>
-          <View style={styles.kpiValueRow}>
-            <Text
-              style={[
-                TYPOGRAPHY.kpiNumber,
-                tabularNums(),
-                { color: isOver ? colors.statusOver : colors.textPrimary },
-              ]}
-            >
-              {Math.round(safeConsumed)}
-            </Text>
-            <Text style={[TYPOGRAPHY.caption, { color: colors.textSecondary }]}>
-              {t('common.kcal')}
-            </Text>
-          </View>
-        </GlassCard>
-
-        <GlassCard
-          variant="soft"
-          radius={RADII.lg}
-          style={isHorizontal ? styles.kpiCardWrap : styles.kpiCardRowWrap}
-          contentStyle={styles.kpiTileContent}
-        >
           <Text
             style={[
-              TYPOGRAPHY.micro,
+              styles.metaLine,
+              tabularNums(),
               { color: colors.textSecondary },
             ]}
           >
-            {t('today.target')}
+            {t('today.target')}{' '}
+            {Math.round(safeTarget).toLocaleString()} {t('common.kcal')}
           </Text>
-          <View style={styles.kpiValueRow}>
-            <Text
-              style={[
-                TYPOGRAPHY.kpiNumber,
-                tabularNums(),
-                { color: colors.textPrimary },
-              ]}
-            >
-              {Math.round(safeTarget)}
-            </Text>
-            <Text style={[TYPOGRAPHY.caption, { color: colors.textSecondary }]}>
-              {t('common.kcal')}
-            </Text>
-          </View>
-        </GlassCard>
+        </View>
       </View>
     </View>
   );
@@ -409,7 +513,7 @@ const styles = StyleSheet.create({
   containerHorizontal: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 18,
   },
   containerVertical: {
     alignItems: 'center',
@@ -428,43 +532,68 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
-    gap: 2,
+    paddingHorizontal: SPACING.sm,
   },
-  statusLabel: {
-    textAlign: 'center',
+  ringPct: {
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    lineHeight: 22,
+  },
+  ringPctSub: {
+    marginTop: 2,
+    fontSize: 11,
+    fontWeight: '500',
+    lineHeight: 13,
   },
   mainValueVertical: {
     fontSize: 36,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: -1.2,
     lineHeight: 40,
   },
   statsColumn: {
     flex: 1,
-    gap: SPACING.sm,
+    minWidth: 0,
+    gap: 2,
   },
-  statsRow: {
-    flexDirection: 'row',
+  statsCentered: {
     alignItems: 'center',
-    justifyContent: 'center',
     width: '100%',
-    gap: SPACING.md,
+    gap: 4,
   },
-  kpiCardWrap: {
-    width: '100%',
-  },
-  kpiCardRowWrap: {
-    flex: 1,
-  },
-  kpiTileContent: {
-    paddingVertical: 11,
-    paddingHorizontal: 13,
-    gap: 3,
-  },
-  kpiValueRow: {
+  heroValueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 4,
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  heroUnit: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  metaDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+    marginVertical: 6,
+  },
+  metaWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: 6,
+    rowGap: 2,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
+  metaLine: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  metaStrong: {
+    fontWeight: '600',
   },
 });

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { isCompliantDay, type DailyCalorieSummary } from '@calos/shared';
 import { hapticSelection } from '../services/haptics';
 import { useTheme } from '../theme/ThemeProvider';
-import { RADII, SPACING, tabularNums } from '../theme/tokens';
+import { RADII, SPACING, TYPOGRAPHY, tabularNums } from '../theme/tokens';
 import { GlassCard } from './GlassCard';
 
 export interface CalendarHeatmapProps {
@@ -20,8 +20,8 @@ export interface CalendarHeatmapProps {
   onViewInToday?: (dateKey: string) => void;
 }
 
-const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'] as const;
+const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+const WEEKDAYS_ZH = ['一', '二', '三', '四', '五', '六', '日'] as const;
 
 type DayStatus = 'on_target' | 'over' | 'under_or_empty';
 
@@ -71,7 +71,8 @@ export function CalendarHeatmap({
   }, [dailySummaries]);
 
   const calendarCells = useMemo(() => {
-    const firstDayWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const firstDayOffset =
+      (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
 
     const cells: Array<{
@@ -80,7 +81,7 @@ export function CalendarHeatmap({
       dateKey: string | null;
     }> = [];
 
-    for (let i = 0; i < firstDayWeekday; i += 1) {
+    for (let i = 0; i < firstDayOffset; i += 1) {
       cells.push({ key: `pad-start-${i}`, day: null, dateKey: null });
     }
     for (let day = 1; day <= daysInMonth; day += 1) {
@@ -139,9 +140,9 @@ export function CalendarHeatmap({
   const selectedSummary = summaryMap.get(selectedDateKey);
 
   return (
-    <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
+    <GlassCard variant="solid" radius={20} contentStyle={styles.card}>
       <View style={styles.headerRow}>
-        <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+        <Text style={[TYPOGRAPHY.sectionTitle, { color: colors.textPrimary }]}>
           {t('trends.calendarTitle')}
         </Text>
         <View style={styles.monthControls}>
@@ -149,16 +150,13 @@ export function CalendarHeatmap({
             accessibilityRole="button"
             accessibilityLabel="Previous month"
             onPress={handlePrevMonth}
+            hitSlop={6}
             style={({ pressed }) => [
               styles.navBtn,
-              {
-                backgroundColor: colors.bgSubtle,
-                borderColor: colors.borderSubtle,
-                transform: [{ scale: pressed ? 0.92 : 1 }],
-              },
+              { transform: [{ scale: pressed ? 0.92 : 1 }] },
             ]}
           >
-            <ChevronLeft size={18} color={colors.textPrimary} />
+            <ChevronLeft size={16} color={colors.textSecondary} />
           </Pressable>
           <Text
             style={[
@@ -173,23 +171,20 @@ export function CalendarHeatmap({
             accessibilityRole="button"
             accessibilityLabel="Next month"
             onPress={handleNextMonth}
+            hitSlop={6}
             style={({ pressed }) => [
               styles.navBtn,
-              {
-                backgroundColor: colors.bgSubtle,
-                borderColor: colors.borderSubtle,
-                transform: [{ scale: pressed ? 0.92 : 1 }],
-              },
+              { transform: [{ scale: pressed ? 0.92 : 1 }] },
             ]}
           >
-            <ChevronRight size={18} color={colors.textPrimary} />
+            <ChevronRight size={16} color={colors.textSecondary} />
           </Pressable>
         </View>
       </View>
 
       <View style={styles.weekdayRow}>
         {weekdays.map((wd) => (
-          <View key={wd} style={styles.dayCell}>
+          <View key={wd} style={styles.weekdayCell}>
             <Text style={[styles.weekdayText, { color: colors.textSecondary }]}>
               {wd}
             </Text>
@@ -202,7 +197,7 @@ export function CalendarHeatmap({
           <View key={`w-${weekIdx}`} style={styles.weekRow}>
             {week.map((cell) => {
               if (!cell.day || !cell.dateKey) {
-                return <View key={cell.key} style={styles.dayCell} />;
+                return <View key={cell.key} style={styles.dayCellSpacer} />;
               }
 
               const dateKey = cell.dateKey;
@@ -211,12 +206,18 @@ export function CalendarHeatmap({
               const isSelected = dateKey === selectedDateKey;
               const isToday = dateKey === todayDateKey;
 
-              const dotColor =
+              const cellBg =
+                status === 'on_target'
+                  ? colors.brandPrimarySoft
+                  : status === 'over'
+                    ? colors.statusOverSoft
+                    : colors.bgSubtle;
+              const cellTextColor =
                 status === 'on_target'
                   ? colors.brandPrimary
                   : status === 'over'
                     ? colors.statusOver
-                    : colors.borderSubtle;
+                    : colors.textSecondary;
 
               return (
                 <Pressable
@@ -228,16 +229,15 @@ export function CalendarHeatmap({
                     onSelectDateKey(dateKey);
                   }}
                   style={({ pressed }) => [
-                    styles.dayCell,
                     styles.dayButton,
+                    { backgroundColor: cellBg },
                     isSelected && {
-                      backgroundColor: colors.bgSubtle,
-                      borderColor: colors.brandPrimary,
-                      borderWidth: 1.5,
+                      borderColor: colors.textPrimary,
+                      borderWidth: 2,
                     },
                     !isSelected &&
                       isToday && {
-                        borderColor: colors.brandSecondary,
+                        borderColor: colors.brandPrimary,
                         borderWidth: 1,
                       },
                     { transform: [{ scale: pressed ? 0.92 : 1 }] },
@@ -248,16 +248,19 @@ export function CalendarHeatmap({
                       styles.dayNumber,
                       tabularNums(),
                       {
-                        color: isSelected
-                          ? colors.brandPrimary
-                          : colors.textPrimary,
-                        fontWeight: isSelected || isToday ? '700' : '500',
+                        color: cellTextColor,
+                        fontWeight:
+                          status === 'on_target' ||
+                          status === 'over' ||
+                          isSelected ||
+                          isToday
+                            ? '600'
+                            : '500',
                       },
                     ]}
                   >
                     {cell.day}
                   </Text>
-                  <View style={[styles.dot, { backgroundColor: dotColor }]} />
                 </Pressable>
               );
             })}
@@ -268,31 +271,22 @@ export function CalendarHeatmap({
       <View
         style={[
           styles.selectedBar,
-          { backgroundColor: colors.bgSubtle, borderColor: colors.borderSubtle },
+          { borderTopColor: colors.borderSubtle },
         ]}
       >
-        <View style={styles.selectedInfo}>
-          <Text
-            style={[
-              styles.selectedDateText,
-              tabularNums(),
-              { color: colors.textPrimary },
-            ]}
-          >
-            {selectedDateKey}
-          </Text>
-          <Text
-            style={[
-              styles.selectedStatsText,
-              tabularNums(),
-              { color: colors.textSecondary },
-            ]}
-          >
-            {selectedSummary
-              ? `${Math.round(selectedSummary.totalCalories)} / ${targetCalories} ${t('common.kcal')} · ${t('today.mealsCount', { count: selectedSummary.mealCount })}`
-              : `0 / ${targetCalories} ${t('common.kcal')}`}
-          </Text>
-        </View>
+        <Text
+          style={[
+            styles.selectedStatsText,
+            tabularNums(),
+            { color: colors.textSecondary },
+          ]}
+          numberOfLines={1}
+        >
+          {selectedDateKey} ·{' '}
+          {selectedSummary
+            ? `${Math.round(selectedSummary.totalCalories).toLocaleString()} ${t('common.kcal')}`
+            : t('trends.unlogged')}
+        </Text>
         {onViewInToday && (
           <Pressable
             accessibilityRole="button"
@@ -303,45 +297,17 @@ export function CalendarHeatmap({
             style={({ pressed }) => [
               styles.viewTodayBtn,
               {
-                backgroundColor: colors.brandPrimarySoft,
-                borderColor: colors.brandPrimary,
+                backgroundColor: colors.bgSubtle,
                 opacity: pressed ? 0.8 : 1,
                 transform: [{ scale: pressed ? 0.95 : 1 }],
               },
             ]}
           >
-            <Text style={[styles.viewTodayText, { color: colors.brandPrimary }]}>
+            <Text style={[styles.viewTodayText, { color: colors.textPrimary }]}>
               {t('trends.viewInToday')}
             </Text>
           </Pressable>
         )}
-      </View>
-
-      <View style={styles.legendRow}>
-        <View style={styles.legendItem}>
-          <View
-            style={[styles.legendDot, { backgroundColor: colors.brandPrimary }]}
-          />
-          <Text style={[styles.legendText, { color: colors.textSecondary }]}>
-            {t('trends.legendOnTarget')}
-          </Text>
-        </View>
-        <View style={styles.legendItem}>
-          <View
-            style={[styles.legendDot, { backgroundColor: colors.statusOver }]}
-          />
-          <Text style={[styles.legendText, { color: colors.textSecondary }]}>
-            {t('trends.legendOver')}
-          </Text>
-        </View>
-        <View style={styles.legendItem}>
-          <View
-            style={[styles.legendDot, { backgroundColor: colors.borderSubtle }]}
-          />
-          <Text style={[styles.legendText, { color: colors.textSecondary }]}>
-            {t('trends.legendEmpty')}
-          </Text>
-        </View>
       </View>
     </GlassCard>
   );
@@ -349,8 +315,8 @@ export function CalendarHeatmap({
 
 const styles = StyleSheet.create({
   card: {
-    padding: SPACING.lg,
-    gap: SPACING.md,
+    padding: 16,
+    gap: 10,
   },
   headerRow: {
     flexDirection: 'row',
@@ -359,114 +325,82 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: SPACING.sm,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
   monthControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.xs,
+    gap: 4,
   },
   navBtn: {
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     borderRadius: RADII.pill,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   monthLabel: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
-    minWidth: 100,
+    minWidth: 88,
     textAlign: 'center',
   },
   weekdayRow: {
     flexDirection: 'row',
+    gap: 5,
   },
-  grid: {
-    gap: 4,
-  },
-  weekRow: {
-    flexDirection: 'row',
-  },
-  dayCell: {
+  weekdayCell: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 40,
+    paddingVertical: 2,
+  },
+  grid: {
+    gap: 5,
+  },
+  weekRow: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  dayCellSpacer: {
+    flex: 1,
+    minHeight: 38,
   },
   dayButton: {
-    borderRadius: RADII.md,
-    paddingVertical: 4,
-    gap: 3,
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   weekdayText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontWeight: '500',
   },
   dayNumber: {
-    fontSize: 13,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+    fontSize: 12.5,
   },
   selectedBar: {
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    marginTop: 2,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    flexWrap: 'wrap',
     gap: SPACING.sm,
   },
-  selectedInfo: {
-    flexShrink: 1,
-    gap: 2,
-  },
-  selectedDateText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
   selectedStatsText: {
-    fontSize: 12,
+    flex: 1,
+    fontSize: 12.5,
     fontWeight: '500',
+    minWidth: 0,
   },
   viewTodayBtn: {
     borderRadius: RADII.pill,
-    borderWidth: 1,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 1,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     flexShrink: 0,
   },
   viewTodayText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
-  },
-  legendRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: SPACING.lg,
-    flexWrap: 'wrap',
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  legendText: {
-    fontSize: 11,
-    fontWeight: '500',
   },
 });

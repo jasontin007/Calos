@@ -1,15 +1,5 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  Easing,
-  cancelAnimation,
-  interpolate,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
 import { Award, Flame } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import type { StreakResult } from '@calos/shared';
@@ -24,32 +14,6 @@ export interface StreakCardProps {
 export function StreakCard({ streak }: StreakCardProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const reducedMotion = useReducedMotion();
-  const flamePulse = useSharedValue(0);
-
-  useEffect(() => {
-    if (reducedMotion || streak.currentStreak <= 0) {
-      cancelAnimation(flamePulse);
-      flamePulse.value = 0;
-      return;
-    }
-    flamePulse.value = withRepeat(
-      withTiming(1, { duration: 1050, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true
-    );
-    return () => {
-      cancelAnimation(flamePulse);
-    };
-  }, [reducedMotion, streak.currentStreak, flamePulse]);
-
-  const flameStyle = useAnimatedStyle(() => {
-    const scale = interpolate(flamePulse.value, [0, 1], [1, 1.13]);
-    const rotateDeg = interpolate(flamePulse.value, [0, 1], [-2, 3]);
-    return {
-      transform: [{ scale }, { rotate: `${rotateDeg}deg` }],
-    };
-  });
 
   const statusConfig = (() => {
     switch (streak.todayStatus) {
@@ -92,9 +56,7 @@ export function StreakCard({ streak }: StreakCardProps) {
           ]}
         >
           <View style={styles.metricHeader}>
-            <Animated.View style={flameStyle}>
-              <Flame size={18} color={colors.brandPrimary} />
-            </Animated.View>
+            <Flame size={18} color={colors.brandPrimary} />
             <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
               {t('trends.currentStreak')}
             </Text>

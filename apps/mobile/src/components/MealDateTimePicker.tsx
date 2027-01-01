@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import DateTimePicker, {
-  type DateTimePickerEvent,
+  type DateTimePickerChangeEvent,
 } from '@react-native-community/datetimepicker';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADII, SPACING } from '../theme/tokens';
@@ -9,9 +9,12 @@ import {
   calendarDraftToDate,
   clampDraftToMaximum,
   dateToDateKey,
+  dateToTimeHHmm,
   pickerLocale,
+  pickerValueFromState,
   type MealPickerMode,
 } from '../services/meal-datetime-picker';
+import { LiquidGlassSurface } from './LiquidGlassSurface';
 
 export interface MealDateTimePickerProps {
   mode: MealPickerMode;
@@ -28,15 +31,13 @@ export interface MealDateTimePickerProps {
 }
 
 /**
- * Separate native date and time pickers for meal detail.
- * Date: iOS native inline calendar (tapping the month/year header opens
- * the native year/month selector), Android native date dialog.
- * Time: native spinner wheel — iOS in a modal card with cancel/confirm,
- * Android native dialog. AM/PM (is24Hour=false, en-US locale) so the
- * wheel shows exactly two day periods.
- * iOS pickers sit in a centered fade-in modal card; cancel/backdrop
- * discard the draft, confirm writes it (clamped to maximumDate, today
- * for dates). Mount only while open so the draft resets from `value`.
+ * Native date and time pickers for meal review and meal detail:
+ * - iOS: Apple native inline calendar (tapping the month/year header opens
+ *   the native year/month selector) and native AM/PM spinner wheel wrapped
+ *   in a Liquid Glass centered fade-in card.
+ * - Android: native date/time dialog.
+ * - Web: native browser date/time input inside the same centered card so
+ *   Expo Web previews work cleanly without console warnings.
  */
 export function MealDateTimePicker({
   mode,
@@ -61,17 +62,14 @@ export function MealDateTimePicker({
         is24Hour={false}
         locale={pickerLocale(mode, locale)}
         maximumDate={maximumDate}
-        onChange={(event: DateTimePickerEvent, selected?: Date) => {
-          if (event.type === 'set' && selected) {
-            onConfirm(
-              mode === 'date'
-                ? calendarDraftToDate(dateToDateKey(selected), value)
-                : clampDraftToMaximum(selected, maximumDate),
-            );
-          } else {
-            onCancel();
-          }
+        onValueChange={(_event: DateTimePickerChangeEvent, selected: Date) => {
+          onConfirm(
+            mode === 'date'
+              ? calendarDraftToDate(dateToDateKey(selected), value)
+              : clampDraftToMaximum(selected, maximumDate),
+          );
         }}
+        onDismiss={onCancel}
       />
     );
   }
@@ -85,6 +83,50 @@ export function MealDateTimePicker({
     }
   };
 
+  const renderWebInput = () => {
+    const inputValue =
+      mode === 'date' ? dateToDateKey(draft) : dateToTimeHHmm(draft);
+    const maxValue = maximumDate
+      ? mode === 'date'
+        ? dateToDateKey(maximumDate)
+        : dateToTimeHHmm(maximumDate)
+      : undefined;
+
+    const webStyle: Record<string, string | number> = {
+      width: '100%',
+      boxSizing: 'border-box',
+      borderRadius: 12,
+      border: `1px solid ${colors.borderSubtle}`,
+      backgroundColor: colors.bgSubtle,
+      color: colors.textPrimary,
+      colorScheme: isDark ? 'dark' : 'light',
+      fontSize: 16,
+      fontWeight: 600,
+      padding: '12px 14px',
+      fontVariantNumeric: 'tabular-nums',
+      outline: 'none',
+    };
+
+    return React.createElement('input', {
+      type: mode,
+      value: inputValue,
+      max: maxValue,
+      'aria-label': title,
+      style: webStyle,
+      onChange: (event: { target?: { value?: string } }) => {
+        const raw = event.target?.value?.trim() ?? '';
+        if (!raw) {
+          return;
+        }
+        if (mode === 'date') {
+          setDraft(pickerValueFromState({ dateKey: raw, timeText: dateToTimeHHmm(draft) }, value));
+        } else {
+          setDraft(pickerValueFromState({ dateKey: dateToDateKey(draft), timeText: raw }, value));
+        }
+      },
+    });
+  };
+
   return (
     <Modal
       transparent
@@ -94,60 +136,66 @@ export function MealDateTimePicker({
       onRequestClose={onCancel}
     >
       <Pressable style={styles.backdrop} onPress={onCancel}>
-        <Pressable
-          style={[
-            styles.card,
-            { backgroundColor: colors.bgSurface, borderColor: colors.borderSubtle },
-          ]}
-          onPress={() => {}}
-        >
-          <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
+        <Pressable style={styles.cardWrap} onPress={() => {}}>
+          <LiquidGlassSurface
+            radius={RADII.xl}
+            blurIntensity={64}
+            fallbackBg={colors.bgSurface}
+            fallbackBorder={colors.glassBorder}
+            contentStyle={styles.card}
+          >
+            <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
 
-          <DateTimePicker
-            value={draft}
-            mode={mode}
-            display={mode === 'date' ? 'inline' : 'spinner'}
-            is24Hour={false}
-            locale={pickerLocale(mode, locale)}
-            maximumDate={maximumDate}
-            themeVariant={isDark ? 'dark' : 'light'}
-            accentColor={colors.brandPrimary}
-            onChange={(_event: DateTimePickerEvent, selected?: Date) => {
-              if (selected) {
-                setDraft(selected);
-              }
-            }}
-            style={styles.picker}
-          />
+            {Platform.OS === 'web' ? (
+              <View style={styles.webInputWrap}>{renderWebInput()}</View>
+            ) : (
+              <DateTimePicker
+                value={draft}
+                mode={mode}
+                display={mode === 'date' ? 'inline' : 'spinner'}
+                is24Hour={false}
+                locale={pickerLocale(mode, locale)}
+                maximumDate={maximumDate}
+                themeVariant={isDark ? 'dark' : 'light'}
+                accentColor={colors.brandPrimary}
+                onValueChange={(_event: DateTimePickerChangeEvent, selected: Date) => {
+                  if (selected) {
+                    setDraft(selected);
+                  }
+                }}
+                style={styles.picker}
+              />
+            )}
 
-          <View style={styles.actions}>
-            <Pressable
-              onPress={onCancel}
-              accessibilityRole="button"
-              accessibilityLabel={cancelLabel}
-              style={({ pressed }) => [
-                styles.actionBtn,
-                { backgroundColor: colors.bgSubtle, opacity: pressed ? 0.7 : 1 },
-              ]}
-            >
-              <Text style={[styles.actionText, { color: colors.textSecondary }]}>
-                {cancelLabel}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={confirm}
-              accessibilityRole="button"
-              accessibilityLabel={confirmLabel}
-              style={({ pressed }) => [
-                styles.actionBtn,
-                { backgroundColor: colors.brandPrimary, opacity: pressed ? 0.85 : 1 },
-              ]}
-            >
-              <Text style={[styles.actionText, { color: colors.textInverse }]}>
-                {confirmLabel}
-              </Text>
-            </Pressable>
-          </View>
+            <View style={styles.actions}>
+              <Pressable
+                onPress={onCancel}
+                accessibilityRole="button"
+                accessibilityLabel={cancelLabel}
+                style={({ pressed }) => [
+                  styles.actionBtn,
+                  { backgroundColor: colors.bgSubtle, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: colors.textSecondary }]}>
+                  {cancelLabel}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={confirm}
+                accessibilityRole="button"
+                accessibilityLabel={confirmLabel}
+                style={({ pressed }) => [
+                  styles.actionBtn,
+                  { backgroundColor: colors.ctaBg, opacity: pressed ? 0.85 : 1 },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: colors.ctaInk }]}>
+                  {confirmLabel}
+                </Text>
+              </Pressable>
+            </View>
+          </LiquidGlassSurface>
         </Pressable>
       </Pressable>
     </Modal>
@@ -163,12 +211,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.xl,
   },
-  card: {
+  cardWrap: {
     width: '100%',
     maxWidth: 360,
     alignSelf: 'center',
-    borderRadius: RADII.xl,
-    borderWidth: StyleSheet.hairlineWidth,
+  },
+  card: {
     padding: SPACING.lg,
     gap: SPACING.md,
   },
@@ -176,6 +224,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  webInputWrap: {
+    paddingVertical: SPACING.xs,
   },
   picker: {
     alignSelf: 'center',

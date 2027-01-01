@@ -447,10 +447,14 @@ export async function getSoftDeletedMeals(
  */
 export async function purgeSoftDeletedMeals(
   db: DbClient,
-  cutoffIso: string
+  cutoffIso: string,
+  excludeIds?: ReadonlySet<string>
 ): Promise<SoftDeletedMealRef[]> {
   const cutoffMs = Date.parse(cutoffIso);
   const expired = (await getSoftDeletedMeals(db)).filter((ref) => {
+    if (excludeIds?.has(ref.id)) {
+      return false;
+    }
     const deletedMs = Date.parse(ref.deletedAt);
     // Corrupt stamps count as expired so a deleted meal cannot stay
     // hidden in the DB forever.

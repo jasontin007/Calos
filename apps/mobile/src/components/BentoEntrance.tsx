@@ -6,10 +6,9 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { BENTO_SPRING } from '../theme/tokens';
+import { resolveEaseOut } from '../theme/motion';
 
 export interface BentoEntranceProps {
   children: React.ReactNode;
@@ -21,20 +20,19 @@ export interface BentoEntranceProps {
 }
 
 /**
- * Staggered Bento spring entrance wrapper that respects Reduced Motion.
+ * Calm fade-rise entrance wrapper that respects Reduced Motion.
  */
 export function BentoEntrance({
   children,
   index = 0,
-  delayStepMs = 55,
+  delayStepMs = 30,
   triggerKey,
   subtleOnUpdate = false,
   style,
 }: BentoEntranceProps) {
   const reducedMotion = useReducedMotion();
   const opacity = useSharedValue(0);
-  const translateY = useSharedValue(reducedMotion ? 0 : 16);
-  const scale = useSharedValue(reducedMotion ? 1 : 0.95);
+  const translateY = useSharedValue(reducedMotion ? 0 : 6);
   const indexRef = useRef(index);
   indexRef.current = index;
   const delayStepMsRef = useRef(delayStepMs);
@@ -50,40 +48,34 @@ export function BentoEntrance({
 
     cancelAnimation(opacity);
     cancelAnimation(translateY);
-    cancelAnimation(scale);
 
-    const delayMs = Math.min(360, Math.max(0, indexRef.current) * delayStepMsRef.current);
+    const delayMs = Math.min(120, Math.max(0, indexRef.current) * delayStepMsRef.current);
+    const easing = resolveEaseOut();
 
     if (reducedMotion) {
-      opacity.value = isUpdate && subtleOnUpdate ? 0.8 : 0;
+      opacity.value = isUpdate && subtleOnUpdate ? 0.85 : 0;
       translateY.value = 0;
-      scale.value = 1;
-      opacity.value = withTiming(1, { duration: 160 });
+      opacity.value = withTiming(1, { duration: 140 });
       return;
     }
 
     if (isUpdate && subtleOnUpdate) {
-      opacity.value = 0.72;
-      translateY.value = 8;
-      scale.value = 0.97;
-      opacity.value = withTiming(1, { duration: 200 });
-      translateY.value = withSpring(0, BENTO_SPRING);
-      scale.value = withSpring(1, BENTO_SPRING);
+      opacity.value = 0.85;
+      translateY.value = 0;
+      opacity.value = withTiming(1, { duration: 140, easing });
       return;
     }
 
     opacity.value = 0;
-    translateY.value = 16;
-    scale.value = 0.95;
+    translateY.value = 6;
 
-    opacity.value = withDelay(delayMs, withTiming(1, { duration: 240 }));
-    translateY.value = withDelay(delayMs, withSpring(0, BENTO_SPRING));
-    scale.value = withDelay(delayMs, withSpring(1, BENTO_SPRING));
-  }, [triggerKey, reducedMotion, subtleOnUpdate, opacity, translateY, scale]);
+    opacity.value = withDelay(delayMs, withTiming(1, { duration: 180, easing }));
+    translateY.value = withDelay(delayMs, withTiming(0, { duration: 200, easing }));
+  }, [triggerKey, reducedMotion, subtleOnUpdate, opacity, translateY]);
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
-    transform: [{ translateY: translateY.value }, { scale: scale.value }],
+    transform: [{ translateY: translateY.value }],
   }));
 
   return <Animated.View style={[style, animStyle]}>{children}</Animated.View>;

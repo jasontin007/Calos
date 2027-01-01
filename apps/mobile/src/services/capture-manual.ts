@@ -4,6 +4,7 @@ import {
   suggestMealTypeForDate,
   type ReviewDraftInput,
 } from '../store/useReviewDraftStore';
+import { clampDateKeyToToday } from './meal-datetime-picker';
 
 export type CaptureInputMode = 'photo' | 'text';
 
@@ -46,7 +47,8 @@ export function buildManualFallbackDraft(
   params: BuildManualFallbackDraftParams
 ): ReviewDraftInput {
   const now = params.now ?? new Date();
-  const eatenAt = buildEatenAtIso(params.selectedDateKey, now);
+  const safeDateKey = clampDateKeyToToday(params.selectedDateKey, now);
+  const eatenAt = buildEatenAtIso(safeDateKey, now);
   const userNote = resolveManualNoteForMode(
     params.mode,
     params.photoNote,
@@ -56,7 +58,7 @@ export function buildManualFallbackDraft(
   return {
     mealTitle: '',
     mealType: suggestMealTypeForDate(now),
-    dateKey: params.selectedDateKey,
+    dateKey: safeDateKey,
     eatenAt,
     sourceType: 'manual',
     aiConfidence: null,

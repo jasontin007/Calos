@@ -15,7 +15,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +31,7 @@ import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
 import { CalendarHeatmap } from '../../components/CalendarHeatmap';
 import { GlassCard } from '../../components/GlassCard';
+import { SlidingSegmentedControl } from '../../components/SlidingSegmentedControl';
 import { TrendChart, type TrendRangeDays } from '../../components/TrendChart';
 import { WeightChart } from '../../components/WeightChart';
 import {
@@ -48,6 +48,7 @@ import {
   hapticSuccess,
 } from '../../services/haptics';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
+import { useTabBarStore } from '../../store/useTabBarStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { RADII, SPACING, TYPOGRAPHY, tabularNums } from '../../theme/tokens';
@@ -62,6 +63,8 @@ export default function TrendsScreen() {
   const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
+  const reportTabBarScroll = useTabBarStore((s) => s.reportScroll);
+  const expandTabBar = useTabBarStore((s) => s.expand);
   const showToast = useToastStore((s) => s.showToast);
 
   const [todayDateKey, setTodayDateKey] = useState(() => getLocalDateKey());
@@ -108,10 +111,11 @@ export default function TrendsScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      expandTabBar();
       const currentToday = getLocalDateKey();
       setTodayDateKey(currentToday);
       void loadData();
-    }, [loadData])
+    }, [loadData, expandTabBar])
   );
 
   // Pre-fill today's weight if already logged and keep input synced on unitSystem changes
@@ -314,18 +318,12 @@ export default function TrendsScreen() {
             contentContainerStyle={styles.container}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={(e) => reportTabBarScroll(e.nativeEvent.contentOffset.y)}
           >
             <BentoEntrance index={0}>
-              <View style={styles.headerRow}>
-                <View style={styles.headerBlock}>
-                  <Text
-                    style={[
-                      TYPOGRAPHY.eyebrow,
-                      { color: colors.textSecondary },
-                    ]}
-                  >
-                    {t('trends.eyebrow')}
-                  </Text>
+              <View style={styles.headerBlock}>
+                <View style={styles.headerRow}>
                   <Text
                     style={[
                       TYPOGRAPHY.pageTitle,
@@ -334,71 +332,57 @@ export default function TrendsScreen() {
                   >
                     {t('trends.title')}
                   </Text>
-                </View>
-
-                <GlassCard
-                  radius={RADII.pill}
-                  contentStyle={styles.rangePillWrap}
-                >
-                  {([7, 30] as const).map((days) => {
-                    const active = rangeDays === days;
-                    return (
-                      <Pressable
-                        key={days}
-                        accessibilityRole="button"
-                        onPress={() => {
-                          if (days !== rangeDays) {
-                            hapticSelection();
-                            setRangeDays(days);
-                          }
-                        }}
-                        style={({ pressed }) => [
-                          styles.rangeBtn,
-                          { transform: [{ scale: pressed ? 0.94 : 1 }] },
+                  {streak.currentStreak > 0 && (
+                    <View
+                      style={[
+                        styles.streakPill,
+                        { backgroundColor: colors.brandPrimarySoft },
+                      ]}
+                    >
+                      <Flame size={13} color={colors.brandPrimary} />
+                      <Text
+                        style={[
+                          styles.streakPillText,
+                          tabularNums(),
+                          { color: colors.brandPrimary },
                         ]}
                       >
-                        {active && (
-                          <LinearGradient
-                            colors={[
-                              colors.brandPrimary,
-                              colors.brandSecondary,
-                            ]}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={[StyleSheet.absoluteFill, styles.rangeGrad]}
-                          />
-                        )}
-                        <Text
-                          style={[
-                            styles.rangeBtnText,
-                            {
-                              color: active ? '#FFFFFF' : colors.textSecondary,
-                            },
-                          ]}
-                        >
-                          {days === 7
-                            ? t('trends.range7d')
-                            : t('trends.range30d')}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </GlassCard>
+                        {t('today.streakBadge', { count: streak.currentStreak })}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                <SlidingSegmentedControl
+                  variant="segmented"
+                  value={String(rangeDays) as '7' | '30'}
+                  options={[
+                    { value: '7', label: t('trends.range7d') },
+                    { value: '30', label: t('trends.range30d') },
+                  ]}
+                  onChange={(next) => {
+                    const days: TrendRangeDays = next === '30' ? 30 : 7;
+                    if (days !== rangeDays) {
+                      hapticSelection();
+                      setRangeDays(days);
+                    }
+                  }}
+                />
               </View>
             </BentoEntrance>
 
-            {/* Direction A Bento KPI Summary Row */}
+            {/* Flagship 2-col KPI Summary Row */}
             <BentoEntrance index={1}>
               <View style={styles.kpiRow}>
                 <GlassCard
                   variant="solid"
-                  radius={18}
+                  radius={20}
                   style={styles.kpiCard}
                   contentStyle={styles.kpiContent}
                 >
                   <Text
                     style={[
-                      TYPOGRAPHY.micro,
+                      TYPOGRAPHY.caption,
                       { color: colors.textSecondary },
                     ]}
                   >
@@ -407,7 +391,7 @@ export default function TrendsScreen() {
                   <View style={styles.kpiValRow}>
                     <Text
                       style={[
-                        styles.kpiBigNum,
+                        TYPOGRAPHY.kpiNumber,
                         tabularNums(),
                         { color: colors.textPrimary },
                       ]}
@@ -423,42 +407,17 @@ export default function TrendsScreen() {
                       {t('common.kcal')}
                     </Text>
                   </View>
-                  <Text
-                    style={[
-                      TYPOGRAPHY.micro,
-                      tabularNums(),
-                      {
-                        color:
-                          rangeKpi.deltaFromPrev !== null &&
-                          rangeKpi.deltaFromPrev > 0
-                            ? colors.macroCarbs
-                            : colors.brandPrimary,
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {rangeKpi.deltaFromPrev !== null &&
-                    rangeKpi.deltaFromPrev !== 0
-                      ? rangeKpi.deltaFromPrev < 0
-                        ? t('trends.kpiDeltaDown', {
-                            diff: Math.abs(rangeKpi.deltaFromPrev),
-                          })
-                        : t('trends.kpiDeltaUp', {
-                            diff: rangeKpi.deltaFromPrev,
-                          })
-                      : t('trends.kpiRangeDays', { days: rangeDays })}
-                  </Text>
                 </GlassCard>
 
                 <GlassCard
                   variant="solid"
-                  radius={18}
+                  radius={20}
                   style={styles.kpiCard}
                   contentStyle={styles.kpiContent}
                 >
                   <Text
                     style={[
-                      TYPOGRAPHY.micro,
+                      TYPOGRAPHY.caption,
                       { color: colors.textSecondary },
                     ]}
                   >
@@ -467,35 +426,22 @@ export default function TrendsScreen() {
                   <View style={styles.kpiValRow}>
                     <Text
                       style={[
-                        styles.kpiBigNum,
+                        TYPOGRAPHY.kpiNumber,
                         tabularNums(),
                         { color: colors.textPrimary },
                       ]}
                     >
-                      {rangeKpi.compliantDays} / {rangeDays}
+                      {rangeKpi.compliantDays}
                     </Text>
-                    <Text
-                      style={[
-                        TYPOGRAPHY.micro,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      {t('trends.daysUnit')}
-                    </Text>
-                  </View>
-                  <View style={styles.streakInlineRow}>
-                    <Flame size={13} color={colors.brandSecondary} />
                     <Text
                       style={[
                         TYPOGRAPHY.micro,
                         tabularNums(),
-                        { color: colors.brandSecondary },
+                        { color: colors.textSecondary },
                       ]}
-                      numberOfLines={1}
                     >
-                      {t('trends.kpiStreakSummary', {
-                        count: streak.currentStreak,
-                      })}
+                      / {rangeKpi.loggedDays > 0 ? rangeKpi.loggedDays : rangeDays}{' '}
+                      {t('trends.daysUnit')}
                     </Text>
                   </View>
                 </GlassCard>
@@ -537,7 +483,7 @@ export default function TrendsScreen() {
 
             {/* Weight Smooth Trend Card (Expandable Log Form) */}
             <BentoEntrance index={3}>
-              <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
+              <GlassCard variant="solid" radius={20} contentStyle={styles.card}>
                 <WeightChart
                   logs={weightLogs}
                   unitSystem={profile.unitSystem}
@@ -553,8 +499,9 @@ export default function TrendsScreen() {
                       style={({ pressed }) => [
                         styles.logWeightToggleBtn,
                         {
-                          backgroundColor: colors.bgSubtle,
-                          borderColor: colors.borderSubtle,
+                          backgroundColor: showWeightEditor
+                            ? colors.bgSubtle
+                            : colors.brandPrimarySoft,
                           transform: [{ scale: pressed ? 0.94 : 1 }],
                         },
                       ]}
@@ -570,7 +517,7 @@ export default function TrendsScreen() {
                           {
                             color: showWeightEditor
                               ? colors.textSecondary
-                              : colors.textPrimary,
+                              : colors.brandPrimary,
                           },
                         ]}
                       >
@@ -680,6 +627,7 @@ export default function TrendsScreen() {
                       style={({ pressed }) => [
                         styles.primaryBtnWrap,
                         {
+                          backgroundColor: colors.ctaBg,
                           opacity: isSavingWeight ? 0.6 : pressed ? 0.9 : 1,
                           transform: [
                             { scale: pressed && !isSavingWeight ? 0.97 : 1 },
@@ -687,21 +635,16 @@ export default function TrendsScreen() {
                         },
                       ]}
                     >
-                      <LinearGradient
-                        colors={[colors.brandPrimary, colors.brandSecondary]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.primaryBtn}
-                      >
+                      <View style={styles.primaryBtn}>
                         <Text
                           style={[
                             styles.primaryBtnText,
-                            { color: colors.textInverse },
+                            { color: colors.ctaInk },
                           ]}
                         >
                           {t('trends.saveWeight')}
                         </Text>
-                      </LinearGradient>
+                      </View>
                     </Pressable>
                   </View>
                 )}
@@ -737,10 +680,13 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   flex: { flex: 1 },
   container: {
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 14,
     paddingBottom: 126,
+  },
+  headerBlock: {
+    gap: 12,
   },
   headerRow: {
     flexDirection: 'row',
@@ -749,27 +695,17 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     paddingHorizontal: 2,
   },
-  headerBlock: {
-    gap: 2,
-  },
-  rangePillWrap: {
+  streakPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 4,
-    gap: 2,
-  },
-  rangeBtn: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    borderRadius: RADII.pill,
-    overflow: 'hidden',
-  },
-  rangeGrad: {
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: RADII.pill,
   },
-  rangeBtnText: {
+  streakPillText: {
     fontSize: 12.5,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   kpiRow: {
     flexDirection: 'row',
@@ -779,42 +715,29 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   kpiContent: {
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    gap: 4,
+    padding: 15,
+    gap: 6,
   },
   kpiValRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 5,
-  },
-  kpiBigNum: {
-    fontSize: 26,
-    fontWeight: '800',
-    letterSpacing: -0.7,
-    lineHeight: 30,
-  },
-  streakInlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 4,
   },
   card: {
-    padding: 15,
+    padding: 16,
     gap: SPACING.md,
   },
   logWeightToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: RADII.pill,
-    borderWidth: 1,
   },
   logWeightToggleText: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   weightEditorBox: {
     borderTopWidth: 1,

@@ -10,6 +10,7 @@ const SINGLETON_PACKAGES = [
   'react',
   'react-dom',
   'react-native',
+  'react-native-web',
   'react-native-reanimated',
   'react-native-worklets',
   'react-native-gesture-handler',
@@ -43,6 +44,26 @@ for (const pkgName of SINGLETON_PACKAGES) {
 }
 
 const config = getDefaultConfig(projectRoot);
+
+if (!config.resolver.assetExts.includes('wasm')) {
+  config.resolver.assetExts.push('wasm');
+}
+config.resolver.sourceExts = config.resolver.sourceExts.filter(
+  (ext) => ext !== 'wasm'
+);
+
+config.server = config.server || {};
+const prevEnhanceMiddleware = config.server.enhanceMiddleware;
+config.server.enhanceMiddleware = (middleware, metroServer) => {
+  const enhanced = prevEnhanceMiddleware
+    ? prevEnhanceMiddleware(middleware, metroServer)
+    : middleware;
+  return (req, res, next) => {
+    res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    return enhanced(req, res, next);
+  };
+};
 
 config.watchFolders = [workspaceRoot];
 config.resolver.nodeModulesPaths = [

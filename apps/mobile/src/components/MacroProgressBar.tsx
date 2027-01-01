@@ -12,11 +12,9 @@ import Animated, {
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../theme/ThemeProvider';
 import {
-  BENTO_SPRING,
-  BENTO_SPRING_CLAMPED,
+  MOTION_SPRING_FLOW,
   RADII,
   SPACING,
-  TYPOGRAPHY,
   tabularNums,
 } from '../theme/tokens';
 
@@ -31,8 +29,8 @@ export interface MacroProgressBarProps {
 }
 
 /**
- * Animated macro nutrient progress bar with sequential Bento spring fill.
- * Supports full-width 'row' and compact 3-column Bento 'tile' layouts.
+ * Animated macro nutrient progress bar with sequential spring fill.
+ * `tile` renders a calm Flagship inline column without nested card boxes.
  */
 export function MacroProgressBar({
   label,
@@ -51,12 +49,10 @@ export function MacroProgressBar({
   const trackWidthSv = useSharedValue(0);
   const fillWidth = useSharedValue(0);
   const prevAnimateKeyRef = useRef<string | number | undefined>(animateKey);
-  const prevTargetWidthRef = useRef(0);
 
   const safeConsumed = Math.max(0, Math.round(consumed));
   const safeTarget = Math.max(1, Math.round(target));
   const ratio = Math.min(1, safeConsumed / safeTarget);
-  const pct = Math.min(999, Math.round((safeConsumed / safeTarget) * 100));
   const isOver = safeConsumed > safeTarget;
 
   const handleTrackLayout = (event: LayoutChangeEvent) => {
@@ -72,9 +68,6 @@ export function MacroProgressBar({
       return;
     }
     const targetWidth = Math.round(trackWidth * ratio);
-    const prevTargetWidth = prevTargetWidthRef.current;
-    prevTargetWidthRef.current = targetWidth;
-
     const keyChanged = prevAnimateKeyRef.current !== animateKey;
     prevAnimateKeyRef.current = animateKey;
 
@@ -85,27 +78,18 @@ export function MacroProgressBar({
       return;
     }
 
-    const isSteepDropNearZero =
-      !keyChanged &&
-      targetWidth < prevTargetWidth &&
-      (targetWidth === 0 || targetWidth <= (prevTargetWidth - targetWidth) * 0.16);
-    const springConfig =
-      targetWidth === 0 || targetWidth >= trackWidth || isSteepDropNearZero
-        ? BENTO_SPRING_CLAMPED
-        : BENTO_SPRING;
-
     if (keyChanged) {
       if (targetWidth > 0) {
         fillWidth.value = 0;
         fillWidth.value = withDelay(
           delayMs,
-          withSpring(targetWidth, springConfig)
+          withSpring(targetWidth, MOTION_SPRING_FLOW)
         );
       } else {
-        fillWidth.value = withSpring(0, BENTO_SPRING_CLAMPED);
+        fillWidth.value = withSpring(0, MOTION_SPRING_FLOW);
       }
     } else {
-      fillWidth.value = withSpring(targetWidth, springConfig);
+      fillWidth.value = withSpring(targetWidth, MOTION_SPRING_FLOW);
     }
   }, [trackWidth, ratio, delayMs, animateKey, reducedMotion, fillWidth]);
 
@@ -117,32 +101,13 @@ export function MacroProgressBar({
 
   if (variant === 'tile') {
     return (
-      <View
-        style={[
-          styles.tileContainer,
-          {
-            backgroundColor: colors.glassInner,
-            borderColor: colors.glassBorder,
-          },
-        ]}
-      >
-        <View style={styles.tileTopRow}>
-          <Text
-            style={[TYPOGRAPHY.micro, { color: colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            {label}
-          </Text>
-          <Text
-            style={[
-              TYPOGRAPHY.micro,
-              tabularNums(),
-              { color: accentColor },
-            ]}
-          >
-            {pct}%
-          </Text>
-        </View>
+      <View style={styles.tileContainer}>
+        <Text
+          style={[styles.tileLabel, { color: colors.textSecondary }]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
 
         <View style={styles.tileValueRow}>
           <Text
@@ -259,36 +224,30 @@ const styles = StyleSheet.create({
   },
   tileContainer: {
     flex: 1,
-    borderRadius: 15,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    gap: 4,
+    gap: 2,
+    minWidth: 0,
   },
-  tileTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
+  tileLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
   },
   tileValueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 2,
+    gap: 1,
   },
   tileValueMain: {
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.35,
+    fontSize: 12,
+    fontWeight: '600',
   },
   tileValueSub: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   tileTrack: {
-    height: 6,
+    height: 4,
     borderRadius: RADII.pill,
     overflow: 'hidden',
-    marginTop: 2,
+    marginTop: 4,
   },
 });

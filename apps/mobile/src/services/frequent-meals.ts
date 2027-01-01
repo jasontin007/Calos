@@ -282,7 +282,8 @@ interface FrequentMealDbRow {
  */
 export async function getFrequentMeals(
   db: DbClient,
-  now: Date = new Date()
+  now: Date = new Date(),
+  excludeIds?: ReadonlySet<string>
 ): Promise<FrequentMeal[]> {
   const [hidden, rows] = await Promise.all([
     loadFrequentHidden(db),
@@ -296,8 +297,13 @@ export async function getFrequentMeals(
     ),
   ]);
 
+  const visibleRows =
+    excludeIds && excludeIds.size > 0
+      ? rows.filter((row) => !excludeIds.has(row.id))
+      : rows;
+
   return groupFrequentMeals(
-    rows.map((row) => ({
+    visibleRows.map((row) => ({
       id: row.id,
       title: row.title,
       eatenAt: row.eaten_at,

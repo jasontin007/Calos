@@ -16,30 +16,26 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, {
-  Defs,
   Line,
-  LinearGradient as SvgLinearGradient,
   Rect,
-  Stop,
   Text as SvgText,
 } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
-import { LinearGradient } from 'expo-linear-gradient';
 import type { DailyCalorieSummary } from '@calos/shared';
 import { hapticSelection } from '../services/haptics';
 import {
   isOverCalorieTarget,
-  targetLineLabelLayout,
 } from '../services/trend-charts';
 import { useTheme } from '../theme/ThemeProvider';
 import {
-  BENTO_SPRING_CLAMPED,
+  MOTION_SPRING_FLOW,
   RADII,
   SPACING,
   TYPOGRAPHY,
   tabularNums,
 } from '../theme/tokens';
 import { GlassCard } from './GlassCard';
+import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 
 export type TrendRangeDays = 7 | 30;
 
@@ -106,7 +102,7 @@ function AnimatedTrendBar({
     heightSv.value = 0;
     heightSv.value = withDelay(
       delayMs,
-      withSpring(targetHeight, BENTO_SPRING_CLAMPED)
+      withSpring(targetHeight, MOTION_SPRING_FLOW)
     );
     return () => cancelAnimation(heightSv);
   }, [targetHeight, delayMs, animateKey, reducedMotion, heightSv]);
@@ -225,144 +221,80 @@ export function TrendChart({
     Math.max(0, bars.length - 1)
   );
   const selectedBar = bars[safeSelectedIdx];
-  const selectedIsOver = Boolean(
-    selectedBar && isOverCalorieTarget(selectedBar.calories, targetCalories)
-  );
   const animateKey = `${rangeDays}-${endDateKey}`;
   const targetLabel = `${t('trends.targetLine')} ${targetCalories.toLocaleString()}`;
-  const targetLabelLayout = targetLineLabelLayout({
-    label: targetLabel,
-    plotLeft: paddingLeft,
-    plotWidth,
-    targetY,
-  });
 
   return (
-    <GlassCard variant="solid" radius={18} contentStyle={styles.card}>
+    <GlassCard variant="solid" radius={20} contentStyle={styles.card}>
       <View style={styles.headerRow}>
         <Text style={[TYPOGRAPHY.sectionTitle, { color: colors.textPrimary }]}>
           {t('trends.chartDailyTitle')}
         </Text>
 
         {selectedBar && (
-          <View
+          <Text
             style={[
-              styles.calloutPill,
-              {
-                backgroundColor: selectedIsOver
-                  ? colors.statusOverSoft
-                  : selectedBar.calories > 0
-                    ? colors.glassActivePill
-                    : colors.bgSubtle,
-              },
+              styles.calloutText,
+              tabularNums(),
+              { color: colors.textSecondary },
             ]}
           >
-            <Text
-              style={[
-                styles.calloutText,
-                tabularNums(),
-                {
-                  color: selectedIsOver
-                    ? colors.statusOver
-                    : selectedBar.calories > 0
-                      ? colors.brandPrimary
-                      : colors.textSecondary,
-                },
-              ]}
-            >
-              {selectedBar.calloutLabel} · {Math.round(selectedBar.calories)}{' '}
-              {t('common.kcal')}
-            </Text>
-          </View>
+            {selectedBar.shortLabel} ·{' '}
+            {selectedBar.calories > 0
+              ? `${Math.round(selectedBar.calories).toLocaleString()} ${t('common.kcal')}`
+              : t('trends.unlogged')}
+          </Text>
         )}
       </View>
 
       {showHeaderToggle && onChangeRange && (
-        <View
-          style={[
-            styles.toggleGroup,
-            {
-              backgroundColor: colors.bgSubtle,
-              borderColor: colors.borderSubtle,
-            },
+        <SlidingSegmentedControl
+          variant="pill"
+          useGradient={false}
+          value={String(rangeDays) as '7' | '30'}
+          options={[
+            { value: '7', label: t('trends.range7d') },
+            { value: '30', label: t('trends.range30d') },
           ]}
-        >
-          {([7, 30] as const).map((days) => {
-            const active = rangeDays === days;
-            return (
-              <Pressable
-                key={days}
-                accessibilityRole="button"
-                onPress={() => {
-                  if (days !== rangeDays) {
-                    hapticSelection();
-                    onChangeRange(days);
-                  }
-                }}
-                style={({ pressed }) => [
-                  styles.toggleBtn,
-                  { transform: [{ scale: pressed ? 0.94 : 1 }] },
-                ]}
-              >
-                {active && (
-                  <LinearGradient
-                    colors={[colors.brandPrimary, colors.brandSecondary]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={[StyleSheet.absoluteFill, styles.toggleGrad]}
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.toggleText,
-                    { color: active ? '#FFFFFF' : colors.textSecondary },
-                  ]}
-                >
-                  {days === 7 ? t('trends.range7d') : t('trends.range30d')}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+          onChange={(next) => {
+            const days: TrendRangeDays = next === '30' ? 30 : 7;
+            if (days !== rangeDays) {
+              hapticSelection();
+              onChangeRange(days);
+            }
+          }}
+          style={{
+            alignSelf: 'flex-start',
+            backgroundColor: colors.bgSubtle,
+            borderColor: colors.borderSubtle,
+          }}
+        />
       )}
 
       <View onLayout={handleLayout} style={styles.chartWrapper}>
         <Svg width={chartWidth} height={svgHeight}>
-          <Defs>
-            <SvgLinearGradient
-              id="trendBarGrad"
-              x1="0%"
-              y1="0%"
-              x2="0%"
-              y2="100%"
-            >
-              <Stop offset="0%" stopColor={colors.brandSecondary} />
-              <Stop offset="100%" stopColor={colors.brandPrimary} />
-            </SvgLinearGradient>
-          </Defs>
-
           {/* Animated Pill Bars */}
           {bars.map((bar, idx) => {
             const ratio = Math.min(bar.calories / maxCalories, 1);
             const barHeight =
-              bar.calories > 0 ? Math.max(8, ratio * plotHeight) : 8;
+              bar.calories > 0 ? Math.max(8, ratio * plotHeight) : 4;
             const x = paddingLeft + idx * slotWidth + (slotWidth - barWidth) / 2;
             const isSelected = idx === safeSelectedIdx;
 
             let fillColor = colors.macroTrack;
-            let fillOpacity = isSelected ? 0.95 : 0.65;
+            let fillOpacity = isSelected ? 1 : 0.65;
             if (bar.calories > 0) {
               fillColor = isOverCalorieTarget(bar.calories, targetCalories)
                 ? colors.statusOver
-                : 'url(#trendBarGrad)';
-              fillOpacity = isSelected ? 1 : 0.56;
+                : colors.ringStart;
+              fillOpacity = isSelected ? 1 : 0.58;
             }
 
             const showLabel =
               rangeDays === 7 ||
               idx === 0 ||
               idx === bars.length - 1 ||
-              (idx % 7 === 0 && bars.length - 1 - idx >= 4);
+              (idx % 6 === 0 && bars.length - 1 - idx >= 4);
 
             return (
               <React.Fragment key={bar.dateKey}>
@@ -371,59 +303,59 @@ export function TrendChart({
                   width={barWidth}
                   baselineY={baselineY}
                   targetHeight={barHeight}
-                  rx={Math.min(barWidth / 2, 12)}
+                  rx={Math.min(6, barWidth / 2)}
                   fill={fillColor}
                   opacity={fillOpacity}
-                  delayMs={Math.min(idx * (rangeDays === 7 ? 38 : 10), 280)}
+                  delayMs={Math.min(idx * (rangeDays === 7 ? 18 : 8), 160)}
                   animateKey={animateKey}
                   reducedMotion={Boolean(reducedMotion)}
                 />
                 {showLabel && (
                   <SvgText
-                    x={x + barWidth / 2}
-                    y={svgHeight - 5}
-                    fontSize={12}
-                    fontWeight={isSelected ? '800' : '600'}
+                    x={
+                      rangeDays === 30 && idx === 0
+                        ? paddingLeft
+                        : rangeDays === 30 && idx === bars.length - 1
+                          ? paddingLeft + plotWidth
+                          : x + barWidth / 2
+                    }
+                    y={svgHeight - 6}
+                    fontSize={10}
+                    fontWeight={isSelected ? '600' : '500'}
                     fill={isSelected ? colors.textPrimary : colors.textSecondary}
-                    textAnchor="middle"
+                    textAnchor={
+                      rangeDays === 30 && idx === 0
+                        ? 'start'
+                        : rangeDays === 30 && idx === bars.length - 1
+                          ? 'end'
+                          : 'middle'
+                    }
                   >
-                    {bar.axisLabel}
+                    {bar.shortLabel}
                   </SvgText>
                 )}
               </React.Fragment>
             );
           })}
 
-          {/* Dashed target line above the bars (UX Quick Wins #4) */}
+          {/* Subtle dashed target line */}
           <Line
             x1={paddingLeft}
             y1={targetY}
             x2={paddingLeft + plotWidth}
             y2={targetY}
-            stroke={colors.brandPrimary}
-            strokeWidth={1.5}
-            strokeDasharray="5,4"
-            opacity={0.9}
-          />
-          {/* Backing pill keeps the label readable over any bar */}
-          <Rect
-            x={targetLabelLayout.pillX}
-            y={targetLabelLayout.pillY}
-            width={targetLabelLayout.pillWidth}
-            height={targetLabelLayout.pillHeight}
-            rx={targetLabelLayout.pillHeight / 2}
-            fill={colors.bgSurface}
-            opacity={0.88}
-            stroke={colors.borderSubtle}
-            strokeWidth={0.75}
+            stroke={colors.textSecondary}
+            strokeWidth={1}
+            strokeDasharray="4,4"
+            opacity={0.55}
           />
           <SvgText
-            x={targetLabelLayout.textX}
-            y={targetLabelLayout.textY}
+            x={paddingLeft + plotWidth}
+            y={Math.max(11, targetY - 5)}
             fontSize={10.5}
-            fontWeight="700"
-            fill={colors.brandPrimary}
-            textAnchor="start"
+            fontWeight="500"
+            fill={colors.textSecondary}
+            textAnchor="end"
           >
             {targetLabel}
           </SvgText>
@@ -457,44 +389,18 @@ export function TrendChart({
 
 const styles = StyleSheet.create({
   card: {
-    padding: 15,
+    padding: 16,
     gap: 10,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'baseline',
     gap: SPACING.sm,
   },
-  calloutPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 4,
-    borderRadius: RADII.pill,
-  },
   calloutText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  toggleGroup: {
-    flexDirection: 'row',
-    alignSelf: 'flex-start',
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-    padding: 3,
-    gap: 2,
-  },
-  toggleBtn: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 4,
-    borderRadius: RADII.pill,
-    overflow: 'hidden',
-  },
-  toggleGrad: {
-    borderRadius: RADII.pill,
-  },
-  toggleText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '500',
   },
   chartWrapper: {
     width: '100%',

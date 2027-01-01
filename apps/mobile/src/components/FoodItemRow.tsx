@@ -5,7 +5,6 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withSequence,
   withSpring,
 } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
@@ -35,8 +34,7 @@ import {
 import { hapticLight, hapticSelection } from '../services/haptics';
 import { useTheme } from '../theme/ThemeProvider';
 import {
-  BENTO_SPRING,
-  BENTO_SPRING_SNAPPY,
+  MOTION_SPRING_SNAP,
   RADII,
   SPACING,
   tabularNums,
@@ -99,8 +97,6 @@ export function FoodItemRow({
   const [portionFocused, setPortionFocused] = useState(false);
 
   const expandProgress = useSharedValue(0);
-  const kcalPopScale = useSharedValue(1);
-  const didMountCalorieRef = useRef(false);
 
   const initialParts = splitPortionParts(
     item.portionLabel,
@@ -171,31 +167,14 @@ export function FoodItemRow({
     if (reducedMotion) {
       expandProgress.value = expanded ? 1 : 0;
     } else {
-      expandProgress.value = withSpring(expanded ? 1 : 0, BENTO_SPRING_SNAPPY);
+      expandProgress.value = withSpring(expanded ? 1 : 0, MOTION_SPRING_SNAP);
     }
   }, [expanded, reducedMotion, expandProgress]);
-
-  useEffect(() => {
-    if (!didMountCalorieRef.current) {
-      didMountCalorieRef.current = true;
-      return;
-    }
-    if (!reducedMotion) {
-      kcalPopScale.value = withSequence(
-        withSpring(1.1, BENTO_SPRING_SNAPPY),
-        withSpring(1, BENTO_SPRING)
-      );
-    }
-  }, [roundedScaledKcal, reducedMotion, kcalPopScale]);
 
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [
       { rotate: `${interpolate(expandProgress.value, [0, 1], [0, 180])}deg` },
     ],
-  }));
-
-  const kcalPopStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: kcalPopScale.value }],
   }));
 
   const focusedNumFieldRef = useRef<NumericField | null>(null);
@@ -512,6 +491,12 @@ export function FoodItemRow({
     </View>
   );
 
+  const itemDisplayName = item.name.trim() || t('review.itemName');
+  const massFieldLabel =
+    unitSystem === 'imperial'
+      ? `${t('review.grams')} (${t('common.oz')})`
+      : `${t('review.grams')} (${t('common.grams')})`;
+
   const numericEditGrid = (
 
     <View
@@ -532,6 +517,7 @@ export function FoodItemRow({
           </Text>
           <TextInput
             value={calText}
+            accessibilityLabel={`${itemDisplayName} ${t('review.calories')}`}
             onFocus={() => {
               focusedNumFieldRef.current = 'calories';
             }}
@@ -558,12 +544,11 @@ export function FoodItemRow({
 
         <View style={styles.fieldCol}>
           <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-            {unitSystem === 'imperial'
-              ? `${t('review.grams')} (${t('common.oz')})`
-              : `${t('review.grams')} (${t('common.grams')})`}
+            {massFieldLabel}
           </Text>
           <TextInput
             value={gramsText}
+            accessibilityLabel={`${itemDisplayName} ${massFieldLabel}`}
             onFocus={() => {
               focusedNumFieldRef.current = 'grams';
             }}
@@ -604,6 +589,7 @@ export function FoodItemRow({
           </Text>
           <TextInput
             value={proteinText}
+            accessibilityLabel={`${itemDisplayName} ${t('review.protein')}`}
             onFocus={() => {
               focusedNumFieldRef.current = 'protein';
             }}
@@ -634,6 +620,7 @@ export function FoodItemRow({
           </Text>
           <TextInput
             value={carbsText}
+            accessibilityLabel={`${itemDisplayName} ${t('review.carbs')}`}
             onFocus={() => {
               focusedNumFieldRef.current = 'carbs';
             }}
@@ -664,6 +651,7 @@ export function FoodItemRow({
           </Text>
           <TextInput
             value={fatText}
+            accessibilityLabel={`${itemDisplayName} ${t('review.fat')}`}
             onFocus={() => {
               focusedNumFieldRef.current = 'fat';
             }}
@@ -692,15 +680,12 @@ export function FoodItemRow({
   );
 
   if (variant === 'compact') {
-    const subParts = [
-      item.portionLabel.trim(),
-      massLabel,
-      `${t('common.proteinShort')} ${scaled.proteinG}g ${t('common.carbsShort')} ${scaled.carbsG}g ${t('common.fatShort')} ${scaled.fatG}g`,
-      scaled.sugarG !== null ? `${t('common.sugar')} ${scaled.sugarG}g` : null,
-      scaled.sodiumMg !== null
-        ? `${t('common.sodium')} ${scaled.sodiumMg}mg`
-        : null,
+    const compactSubParts = [
+      massLabel ?? item.portionLabel.trim(),
+      formatMultiplier(item.quantityMultiplier),
     ].filter((part): part is string => Boolean(part && part.length > 0));
+    const quickMultipliers = [0.5, 1, 1.5, 2] as const;
+
     return (
       <View>
         <Pressable
@@ -709,10 +694,12 @@ export function FoodItemRow({
             toggleExpanded();
           }}
           accessibilityRole="button"
-          accessibilityLabel={item.name}
+          accessibilityLabel={`${itemDisplayName} ${roundedScaledKcal.toLocaleString()} ${t('common.kcal')}`}
+          accessibilityState={{ expanded }}
+          aria-expanded={expanded}
           style={({ pressed }) => [
             styles.compactRow,
-            { opacity: pressed ? 0.75 : 1 },
+            { opacity: pressed ? 0.78 : 1 },
           ]}
         >
           <View style={styles.compactNameCol}>
@@ -738,44 +725,126 @@ export function FoodItemRow({
                 { color: colors.textSecondary },
               ]}
             >
-              {subParts.join(' · ')}
+              {compactSubParts.join(' · ')}
             </Text>
           </View>
-          <Animated.View style={kcalPopStyle}>
-            <Text
-              style={[
-                styles.scaledKcal,
-                tabularNums(),
-                { color: colors.brandPrimary },
-              ]}
-            >
-              {roundedScaledKcal} {t('common.kcal')}
-            </Text>
-          </Animated.View>
+          <Text
+            style={[
+              styles.compactKcal,
+              tabularNums(),
+              { color: colors.textPrimary },
+            ]}
+          >
+            {roundedScaledKcal.toLocaleString()} {t('common.kcal')}
+          </Text>
           <Animated.View style={chevronStyle}>
-            <ChevronDown size={17} color={colors.textSecondary} />
+            <ChevronDown size={16} color={colors.textSecondary} />
           </Animated.View>
         </Pressable>
 
         {expanded && (
-          <View style={styles.compactEdit}>
+          <View
+            style={[
+              styles.compactEdit,
+              { borderTopColor: colors.borderSubtle },
+            ]}
+          >
+            <View style={styles.compactMultBar}>
+              <View style={styles.multChipsRow}>
+                {quickMultipliers.map((mult) => {
+                  const active = Math.abs(item.quantityMultiplier - mult) < 0.01;
+                  return (
+                    <Pressable
+                      key={mult}
+                      onPress={() => {
+                        hapticSelection();
+                        applyMultiplier(mult);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={({ pressed }) => [
+                        styles.multChip,
+                        {
+                          backgroundColor: active
+                            ? colors.ctaBg
+                            : colors.bgSubtle,
+                          transform: [{ scale: pressed ? 0.94 : 1 }],
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.multChipText,
+                          tabularNums(),
+                          {
+                            color: active
+                              ? colors.ctaInk
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {formatMultiplier(mult)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={styles.stepperGroup}>
+                <Pressable
+                  hitSlop={6}
+                  onPress={() => handleStepPortion(-1)}
+                  accessibilityRole="button"
+                  accessibilityLabel="-"
+                  style={({ pressed }) => [
+                    styles.compactStepperBtn,
+                    {
+                      backgroundColor: colors.bgSubtle,
+                      opacity: pressed ? 0.72 : 1,
+                      transform: [{ scale: pressed ? 0.92 : 1 }],
+                    },
+                  ]}
+                >
+                  <Minus size={13} color={colors.textPrimary} />
+                </Pressable>
+                <Pressable
+                  hitSlop={6}
+                  onPress={() => handleStepPortion(1)}
+                  accessibilityRole="button"
+                  accessibilityLabel="+"
+                  style={({ pressed }) => [
+                    styles.compactStepperBtn,
+                    {
+                      backgroundColor: colors.bgSubtle,
+                      opacity: pressed ? 0.72 : 1,
+                      transform: [{ scale: pressed ? 0.92 : 1 }],
+                    },
+                  ]}
+                >
+                  <Plus size={13} color={colors.textPrimary} />
+                </Pressable>
+              </View>
+            </View>
+
+            {portionSlider}
+
             <View
               style={[
                 styles.editableBox,
                 styles.nameBox,
                 {
-                  backgroundColor: colors.glassInner,
+                  backgroundColor: colors.bgCanvas,
                   borderColor:
                     item.name.trim().length === 0
                       ? colors.statusOver
                       : nameFocused
                         ? colors.brandPrimary
-                        : colors.glassBorder,
+                        : colors.borderSubtle,
                 },
               ]}
             >
               <TextInput
                 value={item.name}
+                accessibilityLabel={t('review.itemName')}
                 onChangeText={(text) => onChange({ ...item, name: text })}
                 onFocus={() => setNameFocused(true)}
                 onBlur={() => setNameFocused(false)}
@@ -783,117 +852,82 @@ export function FoodItemRow({
                 placeholderTextColor={colors.textSecondary}
                 style={[styles.nameInput, { color: colors.textPrimary }]}
               />
-              <Pencil
-                size={13}
-                color={nameFocused ? colors.brandPrimary : colors.textSecondary}
-              />
             </View>
 
-            <View style={styles.compactControlsRow}>
-              <View style={styles.portionRow}>
-                {prefixText.length > 0 && (
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.unitText, { color: colors.textSecondary }]}
-                  >
-                    {prefixText}
-                  </Text>
-                )}
-                <View
+            <View style={styles.portionRow}>
+              {prefixText.length > 0 && (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.unitText, { color: colors.textSecondary }]}
+                >
+                  {prefixText}
+                </Text>
+              )}
+              <View
+                style={[
+                  styles.qtyBox,
+                  {
+                    backgroundColor: colors.bgCanvas,
+                    borderColor: isPortionInvalid
+                      ? colors.statusOver
+                      : portionFocused
+                        ? colors.brandPrimary
+                        : colors.borderSubtle,
+                  },
+                ]}
+              >
+                <TextInput
+                  value={qtyText}
+                  accessibilityLabel={`${itemDisplayName} ${t('review.portionLabel')}`}
+                  onChangeText={handleQtyChange}
+                  onFocus={() => {
+                    isQtyFocusedRef.current = true;
+                    setPortionFocused(true);
+                  }}
+                  onBlur={handleQtyBlur}
+                  keyboardType="decimal-pad"
+                  placeholder="1"
+                  placeholderTextColor={colors.textSecondary}
                   style={[
-                    styles.qtyBox,
-                    {
-                      backgroundColor: colors.glassInner,
-                      borderColor: isPortionInvalid
-                        ? colors.statusOver
-                        : portionFocused
-                          ? colors.brandPrimary
-                          : colors.glassBorder,
-                    },
+                    styles.qtyInput,
+                    tabularNums(),
+                    { color: colors.textPrimary },
+                  ]}
+                />
+              </View>
+              {unitDisplay.length > 0 && (
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.unitDisplayText,
+                    { color: colors.textSecondary },
                   ]}
                 >
-                  <TextInput
-                    value={qtyText}
-                    onChangeText={handleQtyChange}
-                    onFocus={() => {
-                      isQtyFocusedRef.current = true;
-                      setPortionFocused(true);
-                    }}
-                    onBlur={handleQtyBlur}
-                    keyboardType="decimal-pad"
-                    placeholder="1"
-                    placeholderTextColor={colors.textSecondary}
-                    style={[
-                      styles.qtyInput,
-                      tabularNums(),
-                      { color: colors.textPrimary },
-                    ]}
-                  />
-                </View>
-                {unitDisplay.length > 0 && (
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.unitDisplayText,
-                      { color: colors.textSecondary },
-                    ]}
-                  >
-                    {unitDisplay}
-                  </Text>
-                )}
-                <View style={styles.stepperGroup}>
-                  <Pressable
-                    hitSlop={6}
-                    onPress={() => handleStepPortion(-1)}
-                    accessibilityRole="button"
-                    accessibilityLabel="-"
-                    style={({ pressed }) => [
-                      styles.stepperBtn,
-                      {
-                        backgroundColor: colors.glassInner,
-                        borderColor: colors.glassBorder,
-                        opacity: pressed ? 0.72 : 1,
-                        transform: [{ scale: pressed ? 0.92 : 1 }],
-                      },
-                    ]}
-                  >
-                    <Minus size={13} color={colors.textPrimary} />
-                  </Pressable>
-                  <Pressable
-                    hitSlop={6}
-                    onPress={() => handleStepPortion(1)}
-                    accessibilityRole="button"
-                    accessibilityLabel="+"
-                    style={({ pressed }) => [
-                      styles.stepperBtn,
-                      {
-                        backgroundColor: colors.glassInner,
-                        borderColor: colors.glassBorder,
-                        opacity: pressed ? 0.72 : 1,
-                        transform: [{ scale: pressed ? 0.92 : 1 }],
-                      },
-                    ]}
-                  >
-                    <Plus size={13} color={colors.textPrimary} />
-                  </Pressable>
-                </View>
-              </View>
-
-
-              {canDelete && (
-                <Pressable
-                  hitSlop={8}
-                  onPress={onDelete}
-                  style={styles.iconBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.delete')}
-                >
-                  <Trash2 size={16} color={colors.statusOver} />
-                </Pressable>
+                  {unitDisplay}
+                </Text>
               )}
             </View>
-            {portionSlider}
+
             {numericEditGrid}
+
+            {canDelete && (
+              <Pressable
+                hitSlop={6}
+                onPress={onDelete}
+                accessibilityRole="button"
+                accessibilityLabel={t('review.removeItem')}
+                style={styles.removeItemBtn}
+              >
+                <Text
+                  style={[
+                    styles.removeItemText,
+                    { color: colors.statusOver },
+                  ]}
+                >
+                  {t('review.removeItem')}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>
@@ -921,6 +955,7 @@ export function FoodItemRow({
           >
             <TextInput
               value={item.name}
+              accessibilityLabel={t('review.itemName')}
               onChangeText={(text) => onChange({ ...item, name: text })}
               onFocus={() => setNameFocused(true)}
               onBlur={() => setNameFocused(false)}
@@ -959,6 +994,7 @@ export function FoodItemRow({
             >
               <TextInput
                 value={qtyText}
+                accessibilityLabel={`${itemDisplayName} ${t('review.portionLabel')}`}
                 onChangeText={handleQtyChange}
                 onFocus={() => {
                   isQtyFocusedRef.current = true;
@@ -1037,17 +1073,15 @@ export function FoodItemRow({
         </View>
 
         <View style={styles.rightCol}>
-          <Animated.View style={kcalPopStyle}>
-            <Text
-              style={[
-                styles.scaledKcal,
-                tabularNums(),
-                { color: colors.brandPrimary },
-              ]}
-            >
-              {roundedScaledKcal} {t('common.kcal')}
-            </Text>
-          </Animated.View>
+          <Text
+            style={[
+              styles.scaledKcal,
+              tabularNums(),
+              { color: colors.brandPrimary },
+            ]}
+          >
+            {roundedScaledKcal} {t('common.kcal')}
+          </Text>
           <View style={styles.actionBtns}>
             <Pressable
               hitSlop={8}
@@ -1058,6 +1092,8 @@ export function FoodItemRow({
               style={styles.iconBtn}
               accessibilityRole="button"
               accessibilityLabel={t('common.edit')}
+              accessibilityState={{ expanded }}
+              aria-expanded={expanded}
             >
               <Animated.View style={chevronStyle}>
                 <ChevronDown size={18} color={colors.textSecondary} />
@@ -1121,33 +1157,72 @@ const styles = StyleSheet.create({
   compactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.md + 2,
-    paddingVertical: SPACING.md,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
   compactNameCol: {
     flex: 1,
     gap: 2,
+    minWidth: 0,
   },
   compactName: {
-    fontSize: 15.5,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
   },
   compactSub: {
-    fontSize: 12.5,
+    fontSize: 11.5,
     fontWeight: '500',
   },
-  compactEdit: {
-    paddingHorizontal: SPACING.md + 2,
-    paddingBottom: SPACING.md,
-    gap: SPACING.sm,
+  compactKcal: {
+    fontSize: 14.5,
+    fontWeight: '600',
   },
-  compactControlsRow: {
+  compactEdit: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 14,
+    gap: 10,
+  },
+  compactMultBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: SPACING.sm,
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  multChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexWrap: 'wrap',
+  },
+  multChip: {
+    minHeight: 30,
+    paddingHorizontal: 9,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  multChipText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  compactStepperBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeItemBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  removeItemText: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   card: {
     padding: SPACING.md,

@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,7 +13,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -25,12 +25,12 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  ChevronRight,
   Clock,
   Heart,
-  Pencil,
   Plus,
-  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import {
   computeMealTotals,
@@ -45,15 +45,22 @@ import { AiConsentModal } from '../../components/AiConsentModal';
 import { AiScanningOverlay } from '../../components/AiScanningOverlay';
 import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
+import { DeleteMealConfirmModal } from '../../components/DeleteMealConfirmModal';
 import { FoodItemRow } from '../../components/FoodItemRow';
 import { GlassCard } from '../../components/GlassCard';
+import {
+  LiquidGlassContainer,
+  LiquidGlassSurface,
+} from '../../components/LiquidGlassSurface';
 import { MealDateTimePicker } from '../../components/MealDateTimePicker';
+import { SlidingSegmentedControl } from '../../components/SlidingSegmentedControl';
 import {
   StatusBanner,
   type StatusBannerKind,
 } from '../../components/StatusBanner';
+import { generateUuidV4 } from '../../db/client';
 import {
-  deleteMeal,
+  createMeal,
   getMealById,
   toggleFavorite,
   updateMeal,
@@ -77,18 +84,20 @@ import {
 } from '../../services/haptics';
 import {
   checkThumbnailExists,
-  deleteThumbnail,
   readThumbnailBase64,
   resolveThumbnailUri,
+  saveMealThumbnail,
 } from '../../services/image-service';
 import {
   applyPickerConfirm,
   formatTime12Hour,
+  isFutureMealDateTime,
   pickerMaximumDate,
   pickerValueFromState,
   type MealPickerMode,
 } from '../../services/meal-datetime-picker';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
+import { useMealDeleteStore } from '../../store/useMealDeleteStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { RADII, SPACING, tabularNums } from '../../theme/tokens';
@@ -207,7 +216,7 @@ export function MealDetailScreenContent({
   initialMeal?: Meal | null;
 } = {}) {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { t } = useTranslation();
   const router = useRouter();
   const [allowLeave, setAllowLeave] = useState(false);
@@ -240,12 +249,16 @@ export function MealDetailScreenContent({
   const markGlobalQuotaExhausted = useAppStore(
     (s) => s.markGlobalQuotaExhausted
   );
+  const dataVersion = useAppStore((s) => s.dataVersion);
+  const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const showToast = useToastStore((s) => s.showToast);
 
   const [meal, setMeal] = useState<Meal | null>(initialMeal ?? null);
   const [loading, setLoading] = useState(initialMeal === undefined);
   const [saving, setSaving] = useState(false);
+  const [originalMealMissing, setOriginalMealMissing] = useState(false);
+  const saveLockRef = useRef(false);
 
   const [title, setTitle] = useState(initialMeal?.title ?? '');
   const [dateKey, setDateKey] = useState(initialMeal?.dateKey ?? '');
@@ -278,6 +291,15 @@ export function MealDetailScreenContent({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const [refineInstruction, setRefineInstruction] = useState('');
+  const [refineSheetOpen, setRefineSheetOpen] = useState(false);
+  const [refinePhotoState, setRefinePhotoState] = useState<
+    'none' | 'checking' | 'ready' | 'unavailable'
+  >('none');
+  const [photoFallbackReconfirm, setPhotoFallbackReconfirm] = useState(false);
+  const refinePhotoCheckSeqRef = useRef(0);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [discardModalVisible, setDiscardModalVisible] = useState(false);
+  const pendingLeaveRepeatRef = useRef<(() => void) | null>(null);
   const [isRefining, setIsRefining] = useState(false);
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [consentSubmitting, setConsentSubmitting] = useState(false);
@@ -296,8 +318,11 @@ export function MealDetailScreenContent({
     useCallback(() => {
       return () => {
         refineGuardRef.current.cancel();
+        refinePhotoCheckSeqRef.current += 1;
         setConsentSubmitting(false);
         setIsRefining(false);
+        setRefineSheetOpen(false);
+        setPhotoFallbackReconfirm(false);
         setConsentModalVisible(false);
       };
     }, [])
@@ -318,12 +343,34 @@ export function MealDetailScreenContent({
   }, [hasValidAiConsent, apiBaseUrl]);
 
   const [thumbValid, setThumbValid] = useState(false);
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [showDateTime, setShowDateTime] = useState(false);
   const [pickerMode, setPickerMode] = useState<MealPickerMode | null>(null);
   const [noteEditing, setNoteEditing] = useState(false);
   const [expandedItemIndex, setExpandedItemIndex] = useState<number | null>(null);
-  const initialSnapshotRef = useRef<string | null>(null);
+  const initialSnapshotRef = useRef<string | null>(
+    initialMeal
+      ? JSON.stringify({
+          title: initialMeal.title,
+          dateKey: initialMeal.dateKey,
+          timeText: extractTimeHHmm(initialMeal.eatenAt),
+          mealType: initialMeal.mealType,
+          userNote: initialMeal.userNote ?? '',
+          items: initialMeal.items.map((it) => ({
+            id: it.id,
+            name: it.name,
+            portionLabel: it.portionLabel,
+            estimatedGrams: it.estimatedGrams,
+            quantityMultiplier: it.quantityMultiplier,
+            baseCalories: it.baseCalories,
+            baseProteinG: it.baseProteinG,
+            baseCarbsG: it.baseCarbsG,
+            baseFatG: it.baseFatG,
+            baseSugarG: it.baseSugarG,
+            baseSodiumMg: it.baseSodiumMg,
+            sortOrder: it.sortOrder,
+          })),
+        })
+      : null
+  );
 
   const locale = profile?.locale ?? 'zh-TW';
   const unitSystem = profile?.unitSystem ?? 'metric';
@@ -341,6 +388,7 @@ export function MealDetailScreenContent({
           return;
         }
         setMeal(found);
+        setOriginalMealMissing(false);
         if (found) {
           setTitle(found.title);
           setDateKey(found.dateKey);
@@ -385,6 +433,26 @@ export function MealDetailScreenContent({
     };
   }, [db, id]);
 
+  useEffect(() => {
+    if (!db || !meal?.id || dataVersion === 0) {
+      return;
+    }
+    let cancelled = false;
+    void getMealById(db, meal.id)
+      .then((found) => {
+        if (cancelled) {
+          return;
+        }
+        setOriginalMealMissing(found === null);
+      })
+      .catch(() => {
+        // Keep current state on transient read errors.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, meal?.id, dataVersion]);
+
   const resolvedThumbUri = useMemo(
     () => resolveThumbnailUri(meal?.photoLocalUri),
     [meal?.photoLocalUri]
@@ -422,9 +490,55 @@ export function MealDetailScreenContent({
   // Warn before leaving with unsaved edits (back button, swipe-back, Android back).
   // usePreventRemove is the native-stack-safe mechanism; beforeRemove
   // preventDefault is not reliable there.
+  const isLabelMeal = meal?.sourceType === 'photo_label';
+  const canAttachSavedPhoto = Boolean(
+    meal?.photoLocalUri && refinePhotoState === 'ready'
+  );
+
+  const navigateBackSafe = useCallback(() => {
+    if (typeof router.canGoBack === 'function' ? router.canGoBack() : true) {
+      router.back();
+    } else {
+      router.replace('/(tabs)' as never);
+    }
+  }, [router]);
+
+  const openRefineDrawer = useCallback(() => {
+    if (isLabelMeal) {
+      return;
+    }
+    setPhotoFallbackReconfirm(false);
+    setRefineSheetOpen(true);
+    if (!meal?.photoLocalUri || !resolvedThumbUri) {
+      refinePhotoCheckSeqRef.current += 1;
+      setRefinePhotoState('none');
+      return;
+    }
+    const seq = refinePhotoCheckSeqRef.current + 1;
+    refinePhotoCheckSeqRef.current = seq;
+    setRefinePhotoState('checking');
+    void readThumbnailBase64(meal.photoLocalUri).then(
+      (b64) => {
+        if (seq === refinePhotoCheckSeqRef.current) {
+          setRefinePhotoState(b64 ? 'ready' : 'unavailable');
+        }
+      },
+      () => {
+        if (seq === refinePhotoCheckSeqRef.current) {
+          setRefinePhotoState('unavailable');
+        }
+      }
+    );
+  }, [isLabelMeal, meal?.photoLocalUri, resolvedThumbUri]);
+
   usePreventRemove(isDirty && !allowLeave, ({ repeat }) => {
     if (allowLeaveRef.current) {
       repeat();
+      return;
+    }
+    if (Platform.OS === 'web') {
+      pendingLeaveRepeatRef.current = repeat;
+      setDiscardModalVisible(true);
       return;
     }
     Alert.alert(t('mealDetail.discardTitle'), t('mealDetail.discardBody'), [
@@ -463,7 +577,14 @@ export function MealDetailScreenContent({
     hapticMedium();
     const next = !isFavorite;
     setIsFavorite(next);
-    await toggleFavorite(db, meal.id, next);
+    const updated = await toggleFavorite(db, meal.id, next);
+    if (!updated) {
+      setIsFavorite(!next);
+      setOriginalMealMissing(true);
+      hapticWarning();
+      setValidationError(null);
+      return;
+    }
     showToast({
       message: next ? t('today.favoriteAdded') : t('today.favoriteRemoved'),
       tone: next ? 'success' : 'default',
@@ -511,6 +632,8 @@ export function MealDetailScreenContent({
       const latest = useAppStore.getState();
       if (
         !meal ||
+        meal.sourceType === 'photo_label' ||
+        refinePhotoState === 'checking' ||
         !latest.deviceId ||
         isRefining ||
         saving ||
@@ -532,18 +655,35 @@ export function MealDetailScreenContent({
         return;
       }
       const { seq, signal } = started;
+      const promisedPhoto = canAttachSavedPhoto;
       setBannerError(null);
       setRefineNote(null);
+      setPhotoFallbackReconfirm(false);
       setIsRefining(true);
 
       try {
+        let imageBase64: string | null = null;
+        if (promisedPhoto && meal.photoLocalUri) {
+          imageBase64 = await readThumbnailBase64(meal.photoLocalUri);
+          if (!refineGuardRef.current.isCurrent(seq)) {
+            return;
+          }
+          if (!imageBase64) {
+            setRefinePhotoState('unavailable');
+            setThumbValid(false);
+            setPhotoFallbackReconfirm(true);
+            setRefineSheetOpen(true);
+            return;
+          }
+        }
+
         const defaultPortion = locale === 'zh-TW' ? '1 份' : '1 serving';
         const currentMealPayload: FoodAnalysisResponse = {
           resultType: 'food',
           status: 'ok',
           sourceKind: resolveRefineSourceKind(
             meal.sourceType,
-            Boolean(meal.photoLocalUri)
+            Boolean(imageBase64)
           ),
           mealTitle:
             title.trim() ||
@@ -573,10 +713,6 @@ export function MealDetailScreenContent({
           totalSugarG: totals.totalSugarG,
           totalSodiumMg: totals.totalSodiumMg,
         };
-
-        const imageBase64 = meal.photoLocalUri
-          ? await readThumbnailBase64(meal.photoLocalUri)
-          : null;
 
         const liveBeforeFetch = useAppStore.getState();
         if (
@@ -645,6 +781,7 @@ export function MealDetailScreenContent({
         setRefineInstruction('');
         setValidationError(null);
         setRefineNote(refined.notes?.trim() ? refined.notes.trim() : null);
+        setRefineSheetOpen(false);
         hapticSuccess();
         showToast({
           message: t('review.refinedToast'),
@@ -657,6 +794,7 @@ export function MealDetailScreenContent({
         }
         if (error instanceof ApiClientError) {
           if (error.code === 'CONSENT_REQUIRED') {
+            setRefineSheetOpen(false);
             setConsentModalVisible(true);
             return;
           }
@@ -691,6 +829,8 @@ export function MealDetailScreenContent({
     },
     [
       meal,
+      canAttachSavedPhoto,
+      refinePhotoState,
       isRefining,
       saving,
       refineInstruction,
@@ -708,19 +848,29 @@ export function MealDetailScreenContent({
   );
 
   const handleRefine = useCallback(() => {
-    if (!meal || !deviceId || isRefining || saving || quotaExhausted) {
+    if (
+      !meal ||
+      meal.sourceType === 'photo_label' ||
+      refinePhotoState === 'checking' ||
+      !deviceId ||
+      isRefining ||
+      saving ||
+      quotaExhausted
+    ) {
       return;
     }
     if (refineInstruction.trim().length === 0) {
       return;
     }
     if (!hasValidAiConsent) {
+      setRefineSheetOpen(false);
       setConsentModalVisible(true);
       return;
     }
     void executeRefine();
   }, [
     meal,
+    refinePhotoState,
     deviceId,
     isRefining,
     saving,
@@ -781,14 +931,14 @@ export function MealDetailScreenContent({
 
   const providerDisplayName = getProviderDisplayName(aiPrivacyConfig, locale);
 
-  const handleSaveChanges = useCallback(async () => {
-    if (!db || !meal || saving || isRefining) {
-      return;
+  const validateDraftForSave = useCallback(() => {
+    if (!meal) {
+      return null;
     }
 
     if (items.length === 0) {
       setValidationError(t('review.emptyItemsError'));
-      return;
+      return null;
     }
 
     const sanitizedItems = items.map((item, idx) => ({
@@ -800,41 +950,165 @@ export function MealDetailScreenContent({
 
     if (sanitizedItems.some((item) => item.name.length === 0)) {
       setValidationError(t('review.emptyItemNameError'));
-      return;
+      return null;
     }
 
     if (sanitizedItems.some((item) => item.portionLabel.length === 0)) {
       setValidationError(t('review.emptyPortionError'));
-      return;
+      return null;
     }
 
     const trimmedDateKey = dateKey.trim();
     const trimmedTime = timeText.trim();
     if (!isValidCalendarDateKey(trimmedDateKey) || !isValidTimeHHmm(trimmedTime)) {
       setValidationError(t('review.invalidDateTimeError'));
-      return;
+      return null;
+    }
+
+    if (isFutureMealDateTime({ dateKey: trimmedDateKey, timeText: trimmedTime })) {
+      setValidationError(t('review.futureDateTimeError'));
+      return null;
     }
 
     const validDateKey = trimmedDateKey;
     const eatenAt = combineDateKeyAndTime(validDateKey, trimmedTime);
     const finalTitle = title.trim() || meal.title;
 
+    return {
+      sanitizedItems,
+      validDateKey,
+      eatenAt,
+      finalTitle,
+    };
+  }, [meal, items, dateKey, timeText, title, t]);
+
+  const handleSaveAsNewMeal = useCallback(async () => {
+    if (!db || !meal || isRefining || saveLockRef.current) {
+      return;
+    }
+
+    const validated = validateDraftForSave();
+    if (!validated) {
+      return;
+    }
+
+    saveLockRef.current = true;
     refineGuardRef.current.cancel();
     setConsentSubmitting(false);
     setConsentModalVisible(false);
     setSaving(true);
     setValidationError(null);
     try {
-      await updateMeal(db, {
-        id: meal.id,
-        dateKey: validDateKey,
-        eatenAt,
+      const newMealId = generateUuidV4();
+      let copiedPhotoLocalUri: string | null = null;
+      if (meal.photoLocalUri) {
+        const resolved = resolveThumbnailUri(meal.photoLocalUri);
+        if (resolved) {
+          try {
+            copiedPhotoLocalUri = await saveMealThumbnail(resolved, newMealId);
+          } catch {
+            copiedPhotoLocalUri = null;
+          }
+        }
+      }
+
+      await createMeal(db, {
+        id: newMealId,
+        dateKey: validated.validDateKey,
+        eatenAt: validated.eatenAt,
         mealType,
-        title: finalTitle,
+        sourceType: meal.sourceType,
+        title: validated.finalTitle,
+        userNote: userNote.trim() || null,
+        photoLocalUri: copiedPhotoLocalUri,
+        aiConfidence: meal.aiConfidence,
+        isFavorite,
+        items: validated.sanitizedItems.map(({ id: _oldId, ...rest }) => rest),
+      });
+
+      setSelectedDateKey(validated.validDateKey);
+      bumpDataVersion();
+      hapticSuccess();
+      showToast({
+        message: t('mealDetail.savedAsNewToast'),
+        tone: 'success',
+        durationMs: 2200,
+      });
+      markAllowLeave();
+      router.back();
+    } catch {
+      setValidationError(t('errors.generic'));
+    } finally {
+      saveLockRef.current = false;
+      setSaving(false);
+    }
+  }, [
+    db,
+    meal,
+    isRefining,
+    validateDraftForSave,
+    mealType,
+    userNote,
+    isFavorite,
+    setSelectedDateKey,
+    bumpDataVersion,
+    showToast,
+    router,
+    t,
+    markAllowLeave,
+  ]);
+
+  const handleSaveChanges = useCallback(async () => {
+    if (!db || !meal || isRefining || saveLockRef.current) {
+      return;
+    }
+
+    const validated = validateDraftForSave();
+    if (!validated) {
+      return;
+    }
+
+    saveLockRef.current = true;
+    refineGuardRef.current.cancel();
+    setConsentSubmitting(false);
+    setConsentModalVisible(false);
+    setSaving(true);
+    setValidationError(null);
+    let releasedBeforeAlert = false;
+    try {
+      const updated = await updateMeal(db, {
+        id: meal.id,
+        dateKey: validated.validDateKey,
+        eatenAt: validated.eatenAt,
+        mealType,
+        title: validated.finalTitle,
         userNote: userNote.trim() || null,
         isFavorite,
-        items: sanitizedItems,
+        items: validated.sanitizedItems,
       });
+      if (!updated) {
+        setOriginalMealMissing(true);
+        setValidationError(null);
+        hapticWarning();
+        saveLockRef.current = false;
+        setSaving(false);
+        releasedBeforeAlert = true;
+        Alert.alert(
+          t('mealDetail.originalRemovedTitle'),
+          t('mealDetail.originalRemovedBody'),
+          [
+            { text: t('common.cancel'), style: 'cancel' },
+            {
+              text: t('mealDetail.saveAsNewMeal'),
+              onPress: () => {
+                void handleSaveAsNewMeal();
+              },
+            },
+          ]
+        );
+        return;
+      }
+      setSelectedDateKey(validated.validDateKey);
       bumpDataVersion();
       hapticSuccess();
       showToast({
@@ -847,24 +1121,25 @@ export function MealDetailScreenContent({
     } catch {
       setValidationError(t('errors.generic'));
     } finally {
-      setSaving(false);
+      if (!releasedBeforeAlert) {
+        saveLockRef.current = false;
+        setSaving(false);
+      }
     }
   }, [
     db,
     meal,
-    saving,
-    items,
-    dateKey,
-    timeText,
-    title,
+    isRefining,
+    validateDraftForSave,
     mealType,
     userNote,
     isFavorite,
+    handleSaveAsNewMeal,
+    setSelectedDateKey,
     bumpDataVersion,
     showToast,
     router,
     t,
-    isRefining,
     markAllowLeave,
   ]);
 
@@ -873,30 +1148,29 @@ export function MealDetailScreenContent({
       return;
     }
     hapticWarning();
-    Alert.alert(
-      t('mealDetail.deleteConfirmTitle'),
-      t('mealDetail.deleteConfirmBody'),
-      [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('common.delete'),
-          style: 'destructive',
-          onPress: () => {
-            if (!db) {
-              return;
-            }
-            void (async () => {
-              await deleteMeal(db, meal.id);
-              await deleteThumbnail(meal.photoLocalUri);
-              bumpDataVersion();
-              markAllowLeave();
-              router.back();
-            })();
-          },
-        },
-      ]
-    );
-  }, [db, meal, bumpDataVersion, router, t, markAllowLeave]);
+    setDeleteConfirmOpen(true);
+  }, [meal]);
+
+  const confirmDeleteMeal = useCallback(() => {
+    if (!meal || !db) {
+      setDeleteConfirmOpen(false);
+      return;
+    }
+    setDeleteConfirmOpen(false);
+    useMealDeleteStore.getState().scheduleSoftDelete({
+      db,
+      meal,
+      deletedMessage: t('today.mealDeleted', { title: meal.title }),
+      restoredMessage: t('today.mealRestored'),
+      failedMessage: t('today.deleteFailed'),
+      restoreFailedMessage: t('today.restoreFailed'),
+      undoLabel: t('common.undo'),
+      retryLabel: t('common.retry'),
+      bumpDataVersion,
+    });
+    markAllowLeave();
+    navigateBackSafe();
+  }, [db, meal, bumpDataVersion, markAllowLeave, navigateBackSafe, t]);
 
   if (loading) {
     return (
@@ -945,7 +1219,12 @@ export function MealDetailScreenContent({
             <Pressable
               onPress={() => {
                 hapticSelection();
-                router.back();
+                if (Platform.OS === 'web' && isDirty && !allowLeave) {
+                  pendingLeaveRepeatRef.current = null;
+                  setDiscardModalVisible(true);
+                  return;
+                }
+                navigateBackSafe();
               }}
               hitSlop={8}
               accessibilityRole="button"
@@ -954,66 +1233,100 @@ export function MealDetailScreenContent({
                 transform: [{ scale: pressed ? 0.92 : 1 }],
               })}
             >
-              <GlassCard
-                strong
-                blurOnAndroid
+              <LiquidGlassSurface
+                interactive
                 radius={RADII.pill}
+                fallbackBg={colors.lgOrbBg}
+                fallbackBorder={colors.glassBorder}
                 contentStyle={styles.headerPillBtn}
               >
-                <ArrowLeft size={20} color={colors.textPrimary} />
-              </GlassCard>
+                <ArrowLeft size={18} color={colors.textPrimary} />
+              </LiquidGlassSurface>
             </Pressable>
 
             <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
               {t('mealDetail.title')}
             </Text>
 
-            <View style={styles.headerRight}>
+            <LiquidGlassContainer spacing={6} style={styles.headerRight}>
+              {!isLabelMeal && (
+                <Pressable
+                  onPress={() => {
+                    hapticSelection();
+                    openRefineDrawer();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('review.refineBtn')}
+                  style={({ pressed }) => ({
+                    transform: [{ scale: pressed ? 0.95 : 1 }],
+                  })}
+                >
+                  <LiquidGlassSurface
+                    interactive
+                    radius={RADII.pill}
+                    fallbackBg={colors.brandPrimarySoft}
+                    fallbackBorder={colors.brandPrimary}
+                    contentStyle={styles.headerRefinePill}
+                  >
+                    <Text
+                      style={[
+                        styles.headerRefineText,
+                        { color: colors.brandPrimary },
+                      ]}
+                    >
+                      {t('review.refineBtn')}
+                    </Text>
+                  </LiquidGlassSurface>
+                </Pressable>
+              )}
               <Pressable
                 onPress={() => void handleToggleFavorite()}
-                hitSlop={8}
+                hitSlop={6}
                 accessibilityRole="button"
                 accessibilityLabel={
                   isFavorite
-                    ? t('today.favoriteRemoved')
-                    : t('today.favoriteAdded')
+                    ? t('favorites.unfavoriteMealAction', { title: meal.title })
+                    : t('favorites.favoriteMealAction', { title: meal.title })
                 }
+                accessibilityState={{ selected: isFavorite }}
                 style={({ pressed }) => ({
                   transform: [{ scale: pressed ? 0.92 : 1 }],
                 })}
               >
-                <GlassCard
-                  strong
-                  blurOnAndroid
+                <LiquidGlassSurface
+                  interactive
                   radius={RADII.pill}
+                  fallbackBg={colors.lgOrbBg}
+                  fallbackBorder={colors.glassBorder}
                   contentStyle={styles.headerPillBtn}
                 >
                   <Heart
-                    size={19}
-                    color={isFavorite ? colors.statusOver : colors.textSecondary}
-                    fill={isFavorite ? colors.statusOver : 'transparent'}
+                    size={16}
+                    color={isFavorite ? colors.macroFat : colors.textSecondary}
+                    fill={isFavorite ? colors.macroFat : 'transparent'}
                   />
-                </GlassCard>
+                </LiquidGlassSurface>
               </Pressable>
               <Pressable
                 onPress={handleDeleteMeal}
-                hitSlop={8}
+                hitSlop={6}
                 accessibilityRole="button"
                 accessibilityLabel={t('mealDetail.deleteMeal')}
                 style={({ pressed }) => ({
                   transform: [{ scale: pressed ? 0.92 : 1 }],
                 })}
               >
-                <GlassCard
-                  strong
-                  blurOnAndroid
+                <LiquidGlassSurface
+                  interactive
                   radius={RADII.pill}
+                  fallbackBg={colors.lgOrbBg}
+                  fallbackBorder={colors.glassBorder}
                   contentStyle={styles.headerPillBtn}
                 >
-                  <Trash2 size={18} color={colors.statusOver} />
-                </GlassCard>
+                  <Trash2 size={16} color={colors.statusOver} />
+                </LiquidGlassSurface>
               </Pressable>
-            </View>
+            </LiquidGlassContainer>
           </View>
 
           <ScrollView
@@ -1021,376 +1334,337 @@ export function MealDetailScreenContent({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
+            {bannerError && !refineSheetOpen && (
+              <StatusBanner
+                kind={bannerError.kind}
+                detail={bannerError.detail}
+                canRetry={
+                  !isLabelMeal &&
+                  !quotaExhausted &&
+                  hasValidAiConsent &&
+                  !isRefining &&
+                  !saving &&
+                  refineInstruction.trim().length > 0
+                }
+                onRetry={
+                  !isLabelMeal &&
+                  !quotaExhausted &&
+                  hasValidAiConsent &&
+                  !isRefining &&
+                  !saving &&
+                  refineInstruction.trim().length > 0
+                    ? openRefineDrawer
+                    : undefined
+                }
+                onDismiss={() => setBannerError(null)}
+              />
+            )}
+
             <BentoEntrance index={0}>
-              <View
-                style={[
-                  styles.heroCard,
-                  { borderColor: colors.glassBorder },
-                ]}
+              <GlassCard
+                variant="solid"
+                radius={20}
+                contentStyle={styles.summaryCard}
               >
-                {thumbValid && resolvedThumbUri ? (
-                  <>
+                {thumbValid && resolvedThumbUri && (
+                  <View
+                    style={[
+                      styles.photoBanner,
+                      { backgroundColor: colors.bgSubtle },
+                    ]}
+                  >
                     <Image
                       source={{ uri: resolvedThumbUri }}
-                      style={StyleSheet.absoluteFill}
+                      style={styles.photoBannerImg}
                       resizeMode="cover"
                       onError={() => setThumbValid(false)}
                     />
-                    <LinearGradient
-                      colors={[
-                        'rgba(4, 18, 24, 0.55)',
-                        'rgba(4, 18, 24, 0.82)',
-                      ]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 0, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
-                  </>
-                ) : (
-                  <LinearGradient
-                    colors={
-                      isDark
-                        ? ['rgba(16, 185, 129, 0.28)', 'rgba(14, 116, 144, 0.30)']
-                        : ['rgba(16, 185, 129, 0.20)', 'rgba(14, 165, 233, 0.20)']
-                    }
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
+                  </View>
                 )}
-                <View style={styles.heroContent}>
-                  {editingTitle ? (
-                    <TextInput
-                      value={title}
-                      onChangeText={setTitle}
-                      onBlur={() => setEditingTitle(false)}
-                      autoFocus
-                      returnKeyType="done"
-                      onSubmitEditing={() => setEditingTitle(false)}
-                      placeholder={t('review.mealTitleLabel')}
-                      placeholderTextColor={
-                        thumbValid ? 'rgba(255,255,255,0.6)' : colors.textSecondary
-                      }
-                      style={[
-                        styles.heroTitleInput,
-                        {
-                          color: thumbValid ? '#FFFFFF' : colors.textPrimary,
-                          borderBottomColor: colors.brandPrimary,
-                        },
-                      ]}
-                    />
-                  ) : (
-                    <Pressable
-                      onPress={() => {
-                        hapticSelection();
-                        setEditingTitle(true);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('review.mealTitleLabel')}
-                      style={styles.heroTitleRow}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.heroTitle,
-                          {
-                            color: thumbValid
-                              ? '#A7F3D0'
-                              : colors.brandPrimary,
-                          },
-                        ]}
-                      >
-                        {title.trim() || meal.title}
-                      </Text>
-                      <Pencil
-                        size={12}
-                        color={
-                          thumbValid ? 'rgba(255,255,255,0.65)' : colors.textSecondary
-                        }
-                      />
-                    </Pressable>
-                  )}
 
+                <View style={styles.summaryTitleRow}>
+                  <TextInput
+                    value={title}
+                    onChangeText={setTitle}
+                    placeholder={t('review.mealTitleLabel')}
+                    placeholderTextColor={colors.textSecondary}
+                    style={[
+                      styles.summaryTitleInput,
+                      { color: colors.textPrimary },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.sourcePill,
+                      { backgroundColor: colors.bgSubtle },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sourcePillText,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t(mapSourceBadgeKey(meal.sourceType))}
+                    </Text>
+                  </View>
+                </View>
+
+                <View
+                  style={[
+                    styles.summaryDivider,
+                    { backgroundColor: colors.borderSubtle },
+                  ]}
+                />
+
+                <View style={styles.summaryKcalRow}>
                   <View style={styles.heroKcalRow}>
                     <Text
                       style={[
-                        styles.heroKcalVal,
+                        styles.summaryKcalVal,
                         tabularNums(),
-                        { color: thumbValid ? '#FFFFFF' : colors.textPrimary },
+                        { color: colors.textPrimary },
                       ]}
                     >
-                      {Math.round(totals.totalCalories)}
+                      {Math.round(totals.totalCalories).toLocaleString()}
                     </Text>
                     <Text
                       style={[
-                        styles.heroKcalUnit,
-                        {
-                          color: thumbValid
-                            ? 'rgba(255,255,255,0.7)'
-                            : colors.textSecondary,
-                        },
+                        styles.summaryKcalUnit,
+                        { color: colors.textSecondary },
                       ]}
                     >
                       {t('common.kcal')}
                     </Text>
                   </View>
 
+                  <Text
+                    style={[
+                      styles.summaryMacrosInline,
+                      tabularNums(),
+                      { color: colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {t('common.proteinShort')} {totals.totalProteinG}g ·{' '}
+                    {t('common.carbsShort')} {totals.totalCarbsG}g ·{' '}
+                    {t('common.fatShort')} {totals.totalFatG}g
+                  </Text>
+                </View>
+
+                {(totals.totalSugarG !== null ||
+                  totals.totalSodiumMg !== null ||
+                  (meal.photoLocalUri && !thumbValid)) && (
+                  <Text
+                    style={[
+                      styles.summaryExtraLine,
+                      tabularNums(),
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {[
+                      totals.totalSugarG !== null
+                        ? `${t('common.sugar')} ${totals.totalSugarG}g`
+                        : null,
+                      totals.totalSodiumMg !== null
+                        ? `${t('common.sodium')} ${totals.totalSodiumMg}mg`
+                        : null,
+                      meal.photoLocalUri && !thumbValid
+                        ? t('mealDetail.missingPhoto')
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                )}
+
+                <SlidingSegmentedControl
+                  variant="segmented"
+                  value={mealType}
+                  options={MEAL_TYPES.map((mt) => ({
+                    value: mt,
+                    label: t(`today.${mt}`),
+                  }))}
+                  onChange={(mt) => {
+                    hapticSelection();
+                    setMealType(mt);
+                  }}
+                />
+
+                <View style={styles.dateTimeGrid}>
                   <Pressable
                     onPress={() => {
                       hapticSelection();
-                      setShowDateTime((prev) => !prev);
+                      setPickerMode('date');
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={t('mealDetail.loggedAt')}
-                    style={styles.heroMetaRow}
-                  >
-                    <Text
-                      style={[
-                        styles.heroMeta,
-                        tabularNums(),
-                        {
-                          color: thumbValid
-                            ? 'rgba(255,255,255,0.85)'
-                            : colors.textSecondary,
-                        },
-                      ]}
-                    >
-                      {t(`today.${mealType}`)} · {metaDateLabel} {formatTime12Hour(timeText, locale)}
-                    </Text>
-                    <Pencil
-                      size={11}
-                      color={
-                        thumbValid ? 'rgba(255,255,255,0.6)' : colors.textSecondary
-                      }
-                    />
-                  </Pressable>
-
-                  <View style={styles.macroTilesRow}>
-                    {(
-                      [
-                        ['common.protein', totals.totalProteinG, colors.macroProtein],
-                        ['common.carbs', totals.totalCarbsG, colors.macroCarbs],
-                        ['common.fat', totals.totalFatG, colors.macroFat],
-                      ] as const
-                    ).map(([labelKey, value, color]) => (
-                      <View
-                        key={labelKey}
-                        style={[
-                          styles.macroTile,
-                          {
-                            backgroundColor: thumbValid
-                              ? 'rgba(255,255,255,0.10)'
-                              : colors.glassInner,
-                            borderColor: thumbValid
-                              ? 'rgba(255,255,255,0.16)'
-                              : colors.glassBorder,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.macroTileVal,
-                            tabularNums(),
-                            { color },
-                          ]}
-                        >
-                          {value}g
-                        </Text>
-                        <Text
-                          style={[
-                            styles.macroTileLbl,
-                            {
-                              color: thumbValid
-                                ? 'rgba(255,255,255,0.75)'
-                                : colors.textSecondary,
-                            },
-                          ]}
-                        >
-                          {t(labelKey)}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-
-                  {(totals.totalSugarG !== null ||
-                    totals.totalSodiumMg !== null) && (
-                    <Text
-                      style={[
-                        styles.heroSource,
-                        {
-                          color: thumbValid
-                            ? 'rgba(255,255,255,0.85)'
-                            : colors.textSecondary,
-                        },
-                      ]}
-                    >
-                      {[
-                        totals.totalSugarG !== null
-                          ? `${t('common.sugar')} ${totals.totalSugarG}g`
-                          : null,
-                        totals.totalSodiumMg !== null
-                          ? `${t('common.sodium')} ${totals.totalSodiumMg}mg`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  )}
-
-                  <Text
-                    style={[
-                      styles.heroSource,
+                    accessibilityLabel={t('mealDetail.pickDate')}
+                    style={({ pressed }) => [
+                      styles.dtPill,
                       {
-                        color: thumbValid
-                          ? 'rgba(255,255,255,0.55)'
-                          : colors.textSecondary,
+                        backgroundColor: colors.bgSubtle,
+                        borderColor: colors.borderSubtle,
+                        opacity: pressed ? 0.78 : 1,
                       },
                     ]}
                   >
-                    {t(mapSourceBadgeKey(meal.sourceType))}
-                    {meal.photoLocalUri && !thumbValid
-                      ? ` · ${t('mealDetail.missingPhoto')}`
-                      : ''}
-                  </Text>
-                </View>
-              </View>
-            </BentoEntrance>
-
-            <BentoEntrance index={1}>
-              <View style={styles.mealTypesRow}>
-                {MEAL_TYPES.map((mt) => {
-                  const active = mealType === mt;
-                  return (
-                    <Pressable
-                      key={mt}
-                      onPress={() => {
-                        hapticSelection();
-                        setMealType(mt);
-                      }}
-                      style={({ pressed }) => [
-                        styles.mealTypeChip,
-                        {
-                          backgroundColor: active
-                            ? colors.brandPrimary
-                            : colors.glassSurface,
-                          borderColor: active
-                            ? colors.brandPrimary
-                            : colors.glassBorder,
-                          transform: [{ scale: pressed ? 0.95 : 1 }],
-                        },
-                      ]}
-                    >
+                    <Calendar size={15} color={colors.brandPrimary} />
+                    <View style={styles.dtTextCol}>
+                      <Text
+                        style={[styles.dtLabel, { color: colors.textSecondary }]}
+                        numberOfLines={1}
+                      >
+                        {t('review.dateLabel')} · {metaDateLabel}
+                      </Text>
                       <Text
                         style={[
-                          styles.mealTypeText,
-                          {
-                            color: active
-                              ? colors.textInverse
-                              : colors.textSecondary,
-                          },
+                          styles.dtValue,
+                          tabularNums(),
+                          { color: colors.textPrimary },
                         ]}
+                        numberOfLines={1}
                       >
-                        {t(`today.${mt}`)}
+                        {dateKey}
                       </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {showDateTime && (
-                <View style={[styles.dateTimeGrid, styles.dateTimeExpanded]}>
-                  <View style={styles.dateTimeCol}>
-                    <View
-                      style={[
-                        styles.stepperBox,
-                        {
-                          backgroundColor: colors.glassInner,
-                          borderColor: colors.glassBorder,
-                        },
-                      ]}
-                    >
-                      <Calendar size={14} color={colors.brandPrimary} />
-                      <Pressable
-                        onPress={() => {
-                          hapticSelection();
-                          setPickerMode('date');
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('mealDetail.pickDate')}
-                        style={styles.dateInput}
-                      >
-                        <Text
-                          style={[
-                            styles.dateTimeValue,
-                            tabularNums(),
-                            { color: colors.textPrimary },
-                          ]}
-                        >
-                          {dateKey}
-                        </Text>
-                      </Pressable>
                     </View>
-                  </View>
+                    <ChevronRight size={14} color={colors.textSecondary} />
+                  </Pressable>
 
-                  <View style={styles.dateTimeCol}>
-                    <View
-                      style={[
-                        styles.stepperBox,
-                        {
-                          backgroundColor: colors.glassInner,
-                          borderColor: colors.glassBorder,
-                        },
-                      ]}
-                    >
-                      <Clock size={14} color={colors.brandPrimary} />
-                      <Pressable
-                        onPress={() => {
-                          hapticSelection();
-                          setPickerMode('time');
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('mealDetail.pickTime')}
-                        style={styles.timeInput}
+                  <Pressable
+                    onPress={() => {
+                      hapticSelection();
+                      setPickerMode('time');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('mealDetail.pickTime')}
+                    style={({ pressed }) => [
+                      styles.dtPill,
+                      {
+                        backgroundColor: colors.bgSubtle,
+                        borderColor: colors.borderSubtle,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Clock size={15} color={colors.brandPrimary} />
+                    <View style={styles.dtTextCol}>
+                      <Text
+                        style={[styles.dtLabel, { color: colors.textSecondary }]}
+                        numberOfLines={1}
                       >
-                        <Text
-                          style={[
-                            styles.dateTimeValue,
-                            tabularNums(),
-                            { color: colors.textPrimary },
-                          ]}
-                        >
-                          {formatTime12Hour(timeText, locale)}
-                        </Text>
-                      </Pressable>
+                        {t('review.timeLabel')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.dtValue,
+                          tabularNums(),
+                          { color: colors.textPrimary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {formatTime12Hour(timeText, locale)}
+                      </Text>
                     </View>
-                  </View>
+                    <ChevronRight size={14} color={colors.textSecondary} />
+                  </Pressable>
                 </View>
-              )}
+              </GlassCard>
             </BentoEntrance>
+
+            {refineNote && (
+              <View
+                style={[
+                  styles.refineNoteBox,
+                  {
+                    backgroundColor: colors.brandPrimarySoft,
+                    borderColor: colors.brandPrimary,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.refineNoteText,
+                    { color: colors.brandPrimary },
+                  ]}
+                >
+                  {refineNote}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.noteWrap}>
+              {noteEditing ? (
+                <TextInput
+                  value={userNote}
+                  onChangeText={setUserNote}
+                  onBlur={() => setNoteEditing(false)}
+                  autoFocus
+                  multiline
+                  placeholder={t('review.notePlaceholder')}
+                  placeholderTextColor={colors.textSecondary}
+                  style={[
+                    styles.noteInput,
+                    {
+                      backgroundColor: colors.bgSurface,
+                      color: colors.textPrimary,
+                      borderColor: colors.borderSubtle,
+                    },
+                  ]}
+                />
+              ) : userNote.trim().length > 0 ? (
+                <Pressable
+                  onPress={() => setNoteEditing(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mealDetail.addNote')}
+                  style={[
+                    styles.noteDisplayCard,
+                    {
+                      backgroundColor: colors.bgSurface,
+                      borderColor: colors.borderSubtle,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.noteText, { color: colors.textSecondary }]}
+                  >
+                    {userNote}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => {
+                    hapticSelection();
+                    setNoteEditing(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mealDetail.addNote')}
+                  style={({ pressed }) => [
+                    styles.noteAddPill,
+                    {
+                      backgroundColor: colors.bgSurface,
+                      borderColor: colors.borderSubtle,
+                      transform: [{ scale: pressed ? 0.96 : 1 }],
+                    },
+                  ]}
+                >
+                  <Plus size={14} color={colors.textSecondary} />
+                  <Text
+                    style={[
+                      styles.addNoteText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('mealDetail.addNote')}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
 
             <View style={styles.itemsHeader}>
               <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
                 {t('review.itemsTitle')}
               </Text>
-              <Pressable
-                onPress={() => {
-                  hapticSelection();
-                  handleAddItem();
-                }}
-                style={({ pressed }) => [
-                  styles.addItemBtn,
-                  { opacity: pressed ? 0.7 : 1 },
-                ]}
-              >
-                <Plus size={14} color={colors.brandPrimary} />
-                <Text
-                  style={[styles.addItemText, { color: colors.brandPrimary }]}
-                >
-                  {t('review.addItem')}
-                </Text>
-              </Pressable>
             </View>
-
 
             {isRefining && (
               <AiScanningOverlay
@@ -1400,20 +1674,13 @@ export function MealDetailScreenContent({
               />
             )}
 
-            <BentoEntrance index={2}>
-              <GlassCard radius={RADII.xl} contentStyle={styles.itemsCard}>
-                {items.map((item, index) => (
-                  <View
-                    key={`${index}-${item.id ?? 'item'}`}
-                    style={
-                      index > 0
-                        ? [
-                            styles.itemDivider,
-                            { borderTopColor: colors.glassBorder },
-                          ]
-                        : undefined
-                    }
-                  >
+            <View style={styles.itemsList}>
+              {items.map((item, index) => (
+                <BentoEntrance
+                  key={`${index}-${item.id ?? 'item'}`}
+                  index={1 + index}
+                >
+                  <GlassCard variant="solid" radius={16}>
                     <FoodItemRow
                       item={item}
                       unitSystem={unitSystem}
@@ -1428,62 +1695,220 @@ export function MealDetailScreenContent({
                       onDelete={() => handleDeleteItem(index)}
                       canDelete={items.length > 1}
                     />
-                  </View>
-                ))}
-              </GlassCard>
-            </BentoEntrance>
+                  </GlassCard>
+                </BentoEntrance>
+              ))}
+            </View>
 
-            {noteEditing ? (
-              <TextInput
-                value={userNote}
-                onChangeText={setUserNote}
-                onBlur={() => setNoteEditing(false)}
-                autoFocus
-                multiline
-                placeholder={t('trends.notePlaceholder')}
-                placeholderTextColor={colors.textSecondary}
+            <Pressable
+              onPress={() => {
+                hapticSelection();
+                handleAddItem();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('review.addItem')}
+              style={({ pressed }) => [
+                styles.addItemDashedBtn,
+                {
+                  borderColor: colors.glassBorder,
+                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                },
+              ]}
+            >
+              <Plus size={15} color={colors.textSecondary} />
+              <Text
                 style={[
-                  styles.noteInput,
-                  {
-                    backgroundColor: colors.glassInner,
-                    color: colors.textPrimary,
-                    borderColor: colors.glassBorder,
-                  },
+                  styles.addItemDashedText,
+                  { color: colors.textSecondary },
                 ]}
-              />
-            ) : userNote.trim().length > 0 ? (
-              <Pressable
-                onPress={() => setNoteEditing(true)}
-                accessibilityRole="button"
-                accessibilityLabel={t('mealDetail.addNote')}
               >
-                <Text
-                  style={[styles.noteText, { color: colors.textSecondary }]}
-                >
-                  {userNote}
+                {t('review.addItem')}
+              </Text>
+            </Pressable>
+          </ScrollView>
+
+          {(isDirty || validationError || originalMealMissing) && (
+          <LiquidGlassSurface
+            radius={24}
+            fallbackBg={colors.glassSurfaceStrong}
+            fallbackBorder={colors.glassBorder}
+            style={styles.floatingFooterWrap}
+            contentStyle={styles.footer}
+          >
+            {(validationError || originalMealMissing) && (
+              <Text style={[styles.errorText, { color: colors.statusOver }]}>
+                {validationError ??
+                  t(
+                    isDirty
+                      ? 'mealDetail.originalRemovedFooterHint'
+                      : 'mealDetail.originalRemovedCleanFooterHint'
+                  )}
+              </Text>
+            )}
+
+            <Pressable
+              onPress={() => {
+                hapticMedium();
+                if (originalMealMissing) {
+                  void handleSaveAsNewMeal();
+                } else {
+                  void handleSaveChanges();
+                }
+              }}
+              disabled={saving || isRefining}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.saveBtnWrap,
+                {
+                  backgroundColor: colors.ctaBg,
+                  opacity: pressed || saving || isRefining ? 0.85 : 1,
+                  transform: [
+                    { scale: pressed && !saving && !isRefining ? 0.97 : 1 },
+                  ],
+                },
+              ]}
+            >
+              <View style={styles.saveBtn}>
+                {saving ? (
+                  <ActivityIndicator size="small" color={colors.ctaInk} />
+                ) : (
+                  <Check size={17} color={colors.ctaInk} />
+                )}
+                <Text style={[styles.saveBtnText, { color: colors.ctaInk }]}>
+                  {saving
+                    ? t('review.saving')
+                    : originalMealMissing
+                      ? t('mealDetail.saveAsNewMeal')
+                      : t('mealDetail.saveChanges')}
                 </Text>
-              </Pressable>
-            ) : (
+              </View>
+            </Pressable>
+
+            {originalMealMissing && (
               <Pressable
                 onPress={() => {
                   hapticSelection();
-                  setNoteEditing(true);
+                  markAllowLeave();
+                  router.back();
                 }}
+                disabled={saving}
                 accessibilityRole="button"
-                accessibilityLabel={t('mealDetail.addNote')}
-                style={styles.addNoteRow}
+                style={({ pressed }) => [
+                  styles.discardDraftBtn,
+                  {
+                    backgroundColor: colors.bgSubtle,
+                    opacity: saving ? 0.65 : 1,
+                    transform: [{ scale: pressed && !saving ? 0.97 : 1 }],
+                  },
+                ]}
               >
-                <Plus size={14} color={colors.textSecondary} />
                 <Text
-                  style={[styles.addNoteText, { color: colors.textSecondary }]}
+                  style={[
+                    styles.discardDraftBtnText,
+                    { color: colors.textSecondary },
+                  ]}
                 >
-                  {t('mealDetail.addNote')}
+                  {isDirty ? t('mealDetail.discardConfirm') : t('common.back')}
                 </Text>
               </Pressable>
             )}
+          </LiquidGlassSurface>
+          )}
+        </KeyboardAvoidingView>
 
-            <BentoEntrance index={3 + items.length}>
-              <GlassCard radius={RADII.xl} contentStyle={styles.card}>
+        {!isLabelMeal && (
+        <Modal
+          visible={refineSheetOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setRefineSheetOpen(false)}
+        >
+          <KeyboardAvoidingView
+            style={styles.modalRoot}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <Pressable
+              style={styles.modalBackdrop}
+              onPress={() => setRefineSheetOpen(false)}
+            />
+            <View style={styles.sheetContainer}>
+              <GlassCard
+                variant="glass"
+                strong
+                radius={26}
+                contentStyle={styles.sheetCard}
+              >
+                <View
+                  style={[
+                    styles.sheetHandle,
+                    { backgroundColor: colors.borderSubtle },
+                  ]}
+                />
+                <View style={styles.sheetHeaderRow}>
+                  <View style={styles.sheetTitleCol}>
+                    <Text
+                      style={[
+                        styles.sheetTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      {t('review.refineBtn')}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.sheetSubtitle,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t('review.refineSheetSubtitle')}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.cancel')}
+                    onPress={() => setRefineSheetOpen(false)}
+                    style={[
+                      styles.sheetCloseBtn,
+                      {
+                        backgroundColor: colors.glassInner,
+                        borderColor: colors.glassBorder,
+                      },
+                    ]}
+                  >
+                    <X size={16} color={colors.textSecondary} />
+                  </Pressable>
+                </View>
+
+                <View
+                  style={[
+                    styles.refineNoticeBox,
+                    { backgroundColor: colors.statusWarningSoft },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.refineDisclosureText,
+                      { color: colors.statusWarning },
+                    ]}
+                  >
+                    {refinePhotoState === 'checking'
+                      ? t('review.refineCheckingPhoto')
+                      : canAttachSavedPhoto
+                        ? t('review.refineSavedPhotoAttachNotice')
+                        : t('review.refineTextOnlyNotice')}
+                  </Text>
+                  {photoFallbackReconfirm && (
+                    <Text
+                      style={[
+                        styles.refineDisclosureText,
+                        styles.refineReconfirmText,
+                        { color: colors.statusWarning },
+                      ]}
+                    >
+                      {t('review.refinePhotoReadFailedReconfirm')}
+                    </Text>
+                  )}
+                </View>
 
                 {bannerError && (
                   <StatusBanner
@@ -1492,6 +1917,7 @@ export function MealDetailScreenContent({
                     canRetry={
                       !quotaExhausted &&
                       hasValidAiConsent &&
+                      refinePhotoState !== 'checking' &&
                       !isRefining &&
                       !saving &&
                       refineInstruction.trim().length > 0
@@ -1499,6 +1925,7 @@ export function MealDetailScreenContent({
                     onRetry={
                       !quotaExhausted &&
                       hasValidAiConsent &&
+                      refinePhotoState !== 'checking' &&
                       !isRefining &&
                       !saving &&
                       refineInstruction.trim().length > 0
@@ -1509,163 +1936,73 @@ export function MealDetailScreenContent({
                   />
                 )}
 
-                {refineNote && (
-                  <View
-                    style={[
-                      styles.refineNoteBox,
-                      {
-                        backgroundColor: colors.brandPrimarySoft,
-                        borderColor: colors.brandPrimary,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.refineNoteText,
-                        { color: colors.brandPrimary },
-                      ]}
-                    >
-                      {refineNote}
-                    </Text>
-                  </View>
-                )}
-
-                <Text
+                <TextInput
+                  value={refineInstruction}
+                  onChangeText={setRefineInstruction}
+                  placeholder={t('review.refinePlaceholder')}
+                  placeholderTextColor={colors.textSecondary}
+                  editable={!isRefining && !saving && !quotaExhausted}
+                  multiline
                   style={[
-                    styles.refineDisclosureText,
-                    { color: colors.textSecondary },
+                    styles.refineSheetInput,
+                    {
+                      backgroundColor: colors.bgSurface,
+                      color: colors.textPrimary,
+                      borderColor: colors.borderSubtle,
+                    },
+                  ]}
+                />
+
+                <Pressable
+                  onPress={() => {
+                    hapticMedium();
+                    handleRefine();
+                  }}
+                  disabled={
+                    refinePhotoState === 'checking' ||
+                    isRefining ||
+                    saving ||
+                    quotaExhausted ||
+                    refineInstruction.trim().length === 0
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={t('review.refineSubmitBtn')}
+                  style={({ pressed }) => [
+                    styles.saveBtnWrap,
+                    {
+                      backgroundColor: colors.ctaBg,
+                      opacity:
+                        refinePhotoState === 'checking' ||
+                        isRefining ||
+                        saving ||
+                        quotaExhausted ||
+                        refineInstruction.trim().length === 0
+                          ? 0.45
+                          : pressed
+                            ? 0.88
+                            : 1,
+                      transform: [{ scale: pressed && !isRefining ? 0.97 : 1 }],
+                    },
                   ]}
                 >
-                  {meal.photoLocalUri
-                    ? t('review.refineSavedPhotoAttachNotice')
-                    : t('review.refineTextOnlyNotice')}
-                </Text>
-
-                <View style={styles.refineRow}>
-                  <TextInput
-                    value={refineInstruction}
-                    onChangeText={setRefineInstruction}
-                    placeholder={t('review.refinePlaceholder')}
-                    placeholderTextColor={colors.textSecondary}
-                    editable={!isRefining && !saving && !quotaExhausted}
-                    style={[
-                      styles.refineInput,
-                      {
-                        backgroundColor: colors.glassInner,
-                        color: colors.textPrimary,
-                        borderColor: colors.glassBorder,
-                      },
-                    ]}
-                  />
-                  <Pressable
-                    onPress={() => {
-                      hapticMedium();
-                      handleRefine();
-                    }}
-                    disabled={
-                      isRefining ||
-                      saving ||
-                      quotaExhausted ||
-                      refineInstruction.trim().length === 0
-                    }
-                    style={({ pressed }) => [
-                      styles.refineBtn,
-                      {
-                        backgroundColor:
-                          refineInstruction.trim().length > 0 &&
-                          !isRefining &&
-                          !saving &&
-                          !quotaExhausted
-                            ? colors.brandPrimarySoft
-                            : colors.glassInner,
-                        borderColor:
-                          refineInstruction.trim().length > 0 &&
-                          !isRefining &&
-                          !saving &&
-                          !quotaExhausted
-                            ? colors.brandPrimary
-                            : colors.glassBorder,
-                        opacity: pressed ? 0.85 : 1,
-                        transform: [{ scale: pressed ? 0.95 : 1 }],
-                      },
-                    ]}
-                  >
+                  <View style={styles.saveBtn}>
                     {isRefining ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.brandPrimary}
-                      />
+                      <ActivityIndicator size="small" color={colors.ctaInk} />
                     ) : (
-                      <>
-                        <Sparkles size={15} color={colors.brandPrimary} />
-                        <Text
-                          style={[
-                            styles.refineBtnText,
-                            { color: colors.brandPrimary },
-                          ]}
-                        >
-                          {t('review.refineBtn')}
-                        </Text>
-                      </>
+                      <Text
+                        style={[styles.saveBtnText, { color: colors.ctaInk }]}
+                      >
+                        {t('review.refineSubmitBtn')}
+                      </Text>
                     )}
-                  </Pressable>
-                </View>
+                  </View>
+                </Pressable>
               </GlassCard>
-            </BentoEntrance>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+        )}
 
-          </ScrollView>
-
-          {(isDirty || validationError) && (
-          <View
-            style={[
-              styles.footer,
-              {
-                backgroundColor: colors.glassSurfaceStrong,
-                borderTopColor: colors.glassBorder,
-              },
-            ]}
-          >
-            {validationError && (
-              <Text style={[styles.errorText, { color: colors.statusOver }]}>
-                {validationError}
-              </Text>
-            )}
-
-            <Pressable
-              onPress={() => {
-                hapticMedium();
-                void handleSaveChanges();
-              }}
-              disabled={saving || isRefining}
-              style={({ pressed }) => [
-                styles.saveBtnWrap,
-                {
-                  opacity: pressed || saving || isRefining ? 0.85 : 1,
-                  transform: [
-                    { scale: pressed && !saving && !isRefining ? 0.97 : 1 },
-                  ],
-                },
-              ]}
-            >
-              <LinearGradient
-                colors={[colors.brandPrimary, colors.brandSecondary]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.saveBtn}
-              >
-                {saving ? (
-                  <ActivityIndicator size="small" color={colors.textInverse} />
-                ) : (
-                  <Check size={18} color={colors.textInverse} />
-                )}
-                <Text style={[styles.saveBtnText, { color: colors.textInverse }]}>
-                  {saving ? t('review.saving') : t('mealDetail.saveChanges')}
-                </Text>
-              </LinearGradient>
-            </Pressable>
-          </View>
-          )}
-        </KeyboardAvoidingView>
         {pickerMode && (
           <MealDateTimePicker
             mode={pickerMode}
@@ -1697,6 +2034,114 @@ export function MealDetailScreenContent({
         )}
       </SafeAreaView>
 
+      <DeleteMealConfirmModal
+        visible={deleteConfirmOpen}
+        mealTitle={meal.title}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirm={confirmDeleteMeal}
+      />
+
+      <Modal
+        visible={discardModalVisible}
+        transparent
+        animationType="fade"
+        presentationStyle="overFullScreen"
+        statusBarTranslucent
+        onRequestClose={() => {
+          pendingLeaveRepeatRef.current = null;
+          setDiscardModalVisible(false);
+        }}
+      >
+        <View style={styles.discardBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            tabIndex={-1}
+            accessible={false}
+            onPress={() => {
+              pendingLeaveRepeatRef.current = null;
+              setDiscardModalVisible(false);
+            }}
+          />
+          <View style={styles.discardCardWrap}>
+            <View
+              style={[
+                styles.discardCard,
+                {
+                  backgroundColor: colors.bgSurface,
+                  borderColor: colors.glassBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.discardTitle, { color: colors.textPrimary }]}>
+                {t('mealDetail.discardTitle')}
+              </Text>
+              <Text
+                style={[styles.discardBody, { color: colors.textSecondary }]}
+              >
+                {t('mealDetail.discardBody')}
+              </Text>
+              <View style={styles.discardActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mealDetail.discardConfirm')}
+                  onPress={() => {
+                    const repeat = pendingLeaveRepeatRef.current;
+                    pendingLeaveRepeatRef.current = null;
+                    setDiscardModalVisible(false);
+                    markAllowLeave();
+                    if (repeat) {
+                      repeat();
+                    } else {
+                      navigateBackSafe();
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.discardConfirmBtn,
+                    {
+                      backgroundColor: colors.statusOverSoft,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.discardConfirmText,
+                      { color: colors.statusOver },
+                    ]}
+                  >
+                    {t('mealDetail.discardConfirm')}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('common.cancel')}
+                  onPress={() => {
+                    pendingLeaveRepeatRef.current = null;
+                    setDiscardModalVisible(false);
+                  }}
+                  style={({ pressed }) => [
+                    styles.discardCancelBtn,
+                    {
+                      backgroundColor: colors.bgSubtle,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.discardCancelText,
+                      { color: colors.textPrimary },
+                    ]}
+                  >
+                    {t('common.cancel')}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <AiConsentModal
         visible={consentModalVisible}
         providerName={providerDisplayName}
@@ -1716,6 +2161,55 @@ export default function MealDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  discardBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.lg,
+  },
+  discardCardWrap: {
+    width: '100%',
+    maxWidth: 340,
+  },
+  discardCard: {
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    padding: SPACING.xl,
+    gap: SPACING.md,
+  },
+  discardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  discardBody: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  discardActions: {
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+  discardConfirmBtn: {
+    borderRadius: RADII.md,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  discardConfirmText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  discardCancelBtn: {
+    borderRadius: RADII.md,
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  discardCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
   root: {
     flex: 1,
   },
@@ -1749,273 +2243,335 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingTop: SPACING.xs,
     paddingBottom: SPACING.sm,
+    gap: 8,
   },
   headerPillBtn: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  headerRefinePill: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerRefineText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: -0.3,
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: 6,
   },
   scrollContent: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingVertical: 10,
+    gap: 14,
+    paddingBottom: 24,
+  },
+  summaryCard: {
+    padding: 16,
+    gap: 12,
+  },
+  photoBanner: {
+    height: 148,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  photoBannerImg: {
+    width: '100%',
+    height: '100%',
+  },
+  summaryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
-    paddingBottom: SPACING.xxxl,
+  },
+  summaryTitleInput: {
+    flex: 1,
+    minWidth: 120,
+    fontSize: 19,
+    fontWeight: '600',
+    letterSpacing: -0.3,
+    paddingVertical: 2,
+  },
+  sourcePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    flexShrink: 0,
+  },
+  sourcePillText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  summaryDivider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  summaryKcalRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   heroKcalRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: SPACING.xs,
+    gap: 4,
   },
-  heroKcalVal: {
-    fontSize: 52,
-    fontWeight: '900',
-    lineHeight: 58,
-    letterSpacing: -1.5,
-  },
-  heroKcalUnit: {
-    fontSize: 14,
+  summaryKcalVal: {
+    fontSize: 30,
     fontWeight: '700',
+    letterSpacing: -0.9,
+    lineHeight: 34,
   },
-  macroTilesRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
+  summaryKcalUnit: {
+    fontSize: 12.5,
+    fontWeight: '500',
   },
-  macroTile: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: SPACING.sm + 2,
-    paddingHorizontal: SPACING.xs,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    gap: 2,
+  summaryMacrosInline: {
+    fontSize: 12.5,
+    fontWeight: '500',
   },
-  macroTileLbl: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  macroTileVal: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  card: {
-    padding: SPACING.md + 2,
-    gap: SPACING.sm,
-  },
-  noteInput: {
-    borderWidth: 1,
-    borderRadius: RADII.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    fontSize: 14,
+  summaryExtraLine: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: -4,
   },
   dateTimeGrid: {
     flexDirection: 'row',
-    gap: SPACING.sm,
+    gap: 8,
   },
-  dateTimeCol: {
+  dtPill: {
     flex: 1,
-    gap: 4,
-  },
-  stepperBox: {
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 12,
     borderWidth: 1,
-    borderRadius: RADII.md,
-    paddingHorizontal: 6,
-    paddingVertical: 6,
-    gap: 4,
+    minWidth: 0,
   },
-  dateInput: {
+  dtTextCol: {
     flex: 1,
-    paddingVertical: 4,
+    minWidth: 0,
+    gap: 1,
   },
-  timeInput: {
-    flex: 1,
-    paddingVertical: 4,
+  dtLabel: {
+    fontSize: 11,
+    fontWeight: '500',
   },
-  dateTimeValue: {
-    fontSize: 13,
+  dtValue: {
+    fontSize: 13.5,
     fontWeight: '600',
-    textAlign: 'center',
   },
-  mealTypesRow: {
+  noteWrap: {
+    alignItems: 'flex-start',
+  },
+  noteAddPill: {
     flexDirection: 'row',
-    gap: SPACING.xs,
-  },
-  mealTypeChip: {
     alignItems: 'center',
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: RADII.pill,
     borderWidth: 1,
   },
-  mealTypeText: {
-    fontSize: 13,
-    fontWeight: '700',
+  noteDisplayCard: {
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  noteInput: {
+    width: '100%',
+    minHeight: 68,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    textAlignVertical: 'top',
+  },
+  addNoteText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  noteText: {
+    fontSize: 14,
+    lineHeight: 20,
   },
   itemsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: SPACING.xs,
+    paddingHorizontal: 2,
   },
   sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
   },
-  addItemBtn: {
+  itemsList: {
+    gap: 8,
+  },
+  addItemDashedBtn: {
+    width: '100%',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 6,
+    justifyContent: 'center',
+    gap: 6,
   },
-  addItemText: {
-    fontSize: 12,
-    fontWeight: '700',
+  addItemDashedText: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   errorText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   refineNoteBox: {
     borderWidth: 1,
     borderRadius: RADII.md,
-    paddingHorizontal: SPACING.sm + 2,
-    paddingVertical: SPACING.xs + 3,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   refineNoteText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
     lineHeight: 17,
   },
-  refineDisclosureText: {
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  refineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  refineInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: RADII.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    fontSize: 13,
-  },
-  refineBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm + 2,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-  },
-  refineBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
+  floatingFooterWrap: {
+    marginHorizontal: 14,
+    marginBottom: 8,
   },
   footer: {
-    padding: SPACING.md,
-    borderTopWidth: 1,
-    gap: SPACING.sm,
+    padding: 10,
+    gap: 8,
   },
   saveBtnWrap: {
     borderRadius: RADII.pill,
     overflow: 'hidden',
   },
   saveBtn: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.xs,
-    paddingVertical: SPACING.md + 3,
+    gap: 7,
+    paddingHorizontal: 18,
     borderRadius: RADII.pill,
   },
   saveBtnText: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  heroCard: {
-    borderRadius: RADII.xxl,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  heroContent: {
-    padding: SPACING.xl,
-    gap: SPACING.sm,
-  },
-  heroTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-  },
-  heroTitle: {
     fontSize: 15,
-    fontWeight: '700',
-  },
-  heroTitleInput: {
-    fontSize: 15,
-    fontWeight: '700',
-    borderBottomWidth: 1,
-    paddingVertical: 2,
-    alignSelf: 'stretch',
-  },
-  heroMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-  },
-  heroMeta: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  heroSource: {
-    fontSize: 11.5,
     fontWeight: '600',
   },
-  dateTimeExpanded: {
-    marginTop: SPACING.sm,
-  },
-  itemsCard: {
-    paddingVertical: SPACING.xs,
-  },
-  itemDivider: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  addNoteRow: {
-    flexDirection: 'row',
+  discardDraftBtn: {
+    borderRadius: RADII.pill,
+    paddingVertical: 10,
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: SPACING.xs,
-    paddingHorizontal: 2,
+    justifyContent: 'center',
   },
-  addNoteText: {
+  discardDraftBtnText: {
     fontSize: 14,
     fontWeight: '500',
   },
-  noteText: {
+  modalRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalBackdrop: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(8, 16, 28, 0.42)',
+  },
+  sheetContainer: {
+    paddingHorizontal: 10,
+    paddingBottom: Platform.OS === 'ios' ? 24 : 12,
+    maxHeight: '82%',
+  },
+  sheetCard: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 18,
+    gap: 12,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: RADII.pill,
+    alignSelf: 'center',
+    marginBottom: 4,
+    opacity: 0.7,
+  },
+  sheetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  sheetTitleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  sheetSubtitle: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  refineNoticeBox: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  refineDisclosureText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  refineReconfirmText: {
+    marginTop: 6,
+    fontWeight: '600',
+  },
+  refineSheetInput: {
+    minHeight: 72,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 14,
-    lineHeight: 20,
-    paddingHorizontal: 2,
+    textAlignVertical: 'top',
   },
 });

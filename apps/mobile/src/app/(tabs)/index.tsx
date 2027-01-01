@@ -8,25 +8,20 @@ import {
 } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
   Extrapolation,
-  cancelAnimation,
   interpolate,
   useAnimatedReaction,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Flame, Plus, Utensils } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Flame, Plus } from 'lucide-react-native';
 import {
   calculateStreak,
   type DailyCalorieSummary,
@@ -34,7 +29,10 @@ import {
 } from '@calos/shared';
 import { AmbientGlassBackdrop } from '../../components/AmbientGlassBackdrop';
 import { BentoEntrance } from '../../components/BentoEntrance';
-import { CalorieRing } from '../../components/CalorieRing';
+import {
+  CalorieRing,
+  GOAL_ACHIEVED_TOAST_KEY,
+} from '../../components/CalorieRing';
 import { FrequentMealsRow } from '../../components/FrequentMealsRow';
 import { GlassCard } from '../../components/GlassCard';
 import { MacroProgressBar } from '../../components/MacroProgressBar';
@@ -44,10 +42,6 @@ import {
   getDailySummaries,
   getMealById,
   getMealsByDate,
-  getSoftDeletedMeals,
-  purgeSoftDeletedMeals,
-  restoreMeal,
-  softDeleteMeal,
   toggleFavorite,
   type DailyNutritionSummary,
 } from '../../db/repositories/mealsRepo';
@@ -66,20 +60,17 @@ import {
   type FrequentMeal,
 } from '../../services/frequent-meals';
 import {
-  deleteThumbnail,
   resolveThumbnailUri,
   saveMealThumbnail,
 } from '../../services/image-service';
-import {
-  UNDO_DELETE_WINDOW_MS,
-  softDeleteCutoffIso,
-  softDeleteRemainingMs,
-} from '../../services/soft-delete';
+import { UNDO_DELETE_WINDOW_MS } from '../../services/soft-delete';
 import { getLocalDateKey, useAppStore } from '../../store/useAppStore';
+import { useMealDeleteStore } from '../../store/useMealDeleteStore';
+import { useTabBarStore } from '../../store/useTabBarStore';
 import { useToastStore } from '../../store/useToastStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
-  BENTO_SPRING_SNAPPY,
+  MOTION_SPRING_SNAP,
   RADII,
   SPACING,
   TYPOGRAPHY,
@@ -151,6 +142,8 @@ export default function TodayScreen() {
   const dataVersion = useAppStore((s) => s.dataVersion);
   const setSelectedDateKey = useAppStore((s) => s.setSelectedDateKey);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
+  const reportTabBarScroll = useTabBarStore((s) => s.reportScroll);
+  const expandTabBar = useTabBarStore((s) => s.expand);
   const showToast = useToastStore((s) => s.showToast);
 
   const [meals, setMeals] = useState<Meal[]>([]);
@@ -161,9 +154,7 @@ export default function TodayScreen() {
   const [loadedDateKey, setLoadedDateKey] = useState<string | null>(null);
   const [todayKey, setTodayKey] = useState(() => getLocalDateKey());
   const [stickyVisible, setStickyVisible] = useState(false);
-  const [pendingDeleteMap, setPendingDeleteMap] = useState<
-    Record<string, Meal>
-  >({});
+  const inFlightDeleteMap = useMealDeleteStore((s) => s.inFlightDeleteMap);
   // Only one meal card swipe-open at a time (UX Quick Wins #3).
   const [openMealId, setOpenMealId] = useState<string | null>(null);
   const copyingIdsRef = useRef<Set<string>>(new Set());
@@ -178,44 +169,31 @@ export default function TodayScreen() {
   // dataVersion bumps caused by a frequent log/undo already updated
   // the cards locally; skip the reload they would trigger so the
   // row does not re-sort under the user's finger.
-  const suppressFrequentReloadRef = useRef(0);
+  const suppressFrequentForVersionRef = useRef<number | null>(null);
   // Invalidates in-flight frequent loads when a local card update
   // (log / undo / hide) lands first, so a stale query result cannot
   // resurrect a hidden card or re-sort the row after a log.
   const frequentLoadSeqRef = useRef(0);
-
-  const pendingDeletesRef = useRef<
-    Map<string, { meal: Meal; timer: ReturnType<typeof setTimeout> }>
-  >(new Map());
-  const committingDeletesRef = useRef<Set<string>>(new Set());
+  const prevSelectedDateKeyRef = useRef(selectedDateKey);
   const scrollRef = useRef<Animated.ScrollView | null>(null);
 
-  const scrollY = useSharedValue(0);
-  const heroShiftX = useSharedValue(0);
-  const emptyFloatY = useSharedValue(0);
-  const flamePulse = useSharedValue(0);
-
   useEffect(() => {
-    if (reducedMotion) {
-      cancelAnimation(emptyFloatY);
-      emptyFloatY.value = 0;
-      return;
+    if (prevSelectedDateKeyRef.current !== selectedDateKey) {
+      prevSelectedDateKeyRef.current = selectedDateKey;
+      useToastStore.getState().dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
     }
-    emptyFloatY.value = withRepeat(
-      withTiming(-6, { duration: 1800, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true
-    );
-    return () => {
-      cancelAnimation(emptyFloatY);
-    };
-  }, [reducedMotion, emptyFloatY]);
+  }, [selectedDateKey]);
+
+  const scrollY = useSharedValue(0);
+  const lastReportedScrollY = useSharedValue(0);
+  const heroShiftX = useSharedValue(0);
 
   useFocusEffect(
     useCallback(() => {
+      expandTabBar();
       const latest = getLocalDateKey();
       setTodayKey((prev) => (prev === latest ? prev : latest));
-    }, [])
+    }, [expandTabBar])
   );
 
   // Soft-delete sweep (UX Quick Wins #3): hard-delete meals whose
@@ -228,42 +206,10 @@ export default function TodayScreen() {
     if (!db) {
       return;
     }
-    try {
-      const purged = await purgeSoftDeletedMeals(
-        db,
-        softDeleteCutoffIso(new Date())
-      );
-      for (const ref of purged) {
-        await deleteThumbnail(ref.photoLocalUri);
-        const pending = pendingDeletesRef.current.get(ref.id);
-        if (pending) {
-          clearTimeout(pending.timer);
-          pendingDeletesRef.current.delete(ref.id);
-        }
-      }
-      if (purged.length > 0) {
-        setPendingDeleteMap((prev) => {
-          const next = { ...prev };
-          for (const ref of purged) {
-            delete next[ref.id];
-          }
-          return next;
-        });
-        bumpDataVersion();
-      }
-      const remaining = await getSoftDeletedMeals(db);
-      const nextRemainingMs = remaining
-        .map((ref) => softDeleteRemainingMs(ref.deletedAt, new Date()))
-        .filter((ms) => ms > 0)
-        .sort((a, b) => a - b)[0];
-      if (nextRemainingMs !== undefined) {
-        setTimeout(() => {
-          void sweepSoftDeleted();
-        }, nextRemainingMs + 50);
-      }
-    } catch {
-      // A failed sweep retries on next focus; rows stay hidden.
-    }
+    await useMealDeleteStore.getState().sweepExpiredSoftDeletes({
+      db,
+      bumpDataVersion,
+    });
   }, [db, bumpDataVersion]);
 
   useFocusEffect(
@@ -284,7 +230,8 @@ export default function TodayScreen() {
       const seq = frequentLoadSeqRef.current + 1;
       frequentLoadSeqRef.current = seq;
       try {
-        const fresh = await getFrequentMeals(db);
+        const excludeIds = useMealDeleteStore.getState().getHiddenMealIds();
+        const fresh = await getFrequentMeals(db, new Date(), excludeIds);
         if (seq !== frequentLoadSeqRef.current) {
           return;
         }
@@ -310,8 +257,8 @@ export default function TodayScreen() {
   );
 
   useEffect(() => {
-    if (suppressFrequentReloadRef.current > 0) {
-      suppressFrequentReloadRef.current -= 1;
+    if (suppressFrequentForVersionRef.current === dataVersion) {
+      suppressFrequentForVersionRef.current = null;
       return;
     }
     if (!frequentLoadedRef.current) {
@@ -333,34 +280,12 @@ export default function TodayScreen() {
     ])
       .then(([rows, summaries]) => {
         if (!cancelled) {
-          const filtered = rows.filter(
-            (row) =>
-              !pendingDeletesRef.current.has(row.id) &&
-              !committingDeletesRef.current.has(row.id)
-          );
+          const isPending = useMealDeleteStore.getState().isPendingOrCommitting;
+          const filtered = rows.filter((row) => !isPending(row.id));
           setMeals(filtered);
           setDailySummaries(summaries);
           setLoadedDateKey(selectedDateKey);
           setLoading(false);
-          setPendingDeleteMap((prev) => {
-            const keys = Object.keys(prev);
-            if (keys.length === 0) {
-              return prev;
-            }
-            let changed = false;
-            const next: Record<string, Meal> = {};
-            for (const id of keys) {
-              if (
-                pendingDeletesRef.current.has(id) ||
-                committingDeletesRef.current.has(id)
-              ) {
-                next[id] = prev[id];
-              } else {
-                changed = true;
-              }
-            }
-            return changed ? next : prev;
-          });
         }
       })
       .catch(() => {
@@ -376,13 +301,13 @@ export default function TodayScreen() {
   }, [db, selectedDateKey, dataVersion]);
 
   const adjustedSummaries = useMemo<DailyCalorieSummary[]>(() => {
-    const pendingList = Object.values(pendingDeleteMap);
-    if (pendingList.length === 0) {
+    const inFlightList = Object.values(inFlightDeleteMap);
+    if (inFlightList.length === 0) {
       return dailySummaries;
     }
 
     const deltas = new Map<string, { cal: number; count: number }>();
-    for (const meal of pendingList) {
+    for (const meal of inFlightList) {
       const prev = deltas.get(meal.dateKey) ?? { cal: 0, count: 0 };
       deltas.set(meal.dateKey, {
         cal: prev.cal + meal.totalCalories,
@@ -390,18 +315,20 @@ export default function TodayScreen() {
       });
     }
 
-    return dailySummaries.map((row) => {
-      const delta = deltas.get(row.dateKey);
-      if (!delta) {
-        return row;
-      }
-      return {
-        ...row,
-        totalCalories: Math.max(0, row.totalCalories - delta.cal),
-        mealCount: Math.max(0, row.mealCount - delta.count),
-      };
-    });
-  }, [dailySummaries, pendingDeleteMap]);
+    return dailySummaries
+      .map((row) => {
+        const delta = deltas.get(row.dateKey);
+        if (!delta) {
+          return row;
+        }
+        return {
+          ...row,
+          totalCalories: Math.max(0, row.totalCalories - delta.cal),
+          mealCount: Math.max(0, row.mealCount - delta.count),
+        };
+      })
+      .filter((row) => row.mealCount > 0);
+  }, [dailySummaries, inFlightDeleteMap]);
 
   const summariesByDate = useMemo(() => {
     const map = new Map<string, DailyCalorieSummary>();
@@ -418,22 +345,6 @@ export default function TodayScreen() {
       todayDateKey: todayKey,
     });
   }, [adjustedSummaries, profile?.targetCalories, todayKey]);
-
-  useEffect(() => {
-    if (reducedMotion || streak.currentStreak <= 0) {
-      cancelAnimation(flamePulse);
-      flamePulse.value = 0;
-      return;
-    }
-    flamePulse.value = withRepeat(
-      withTiming(1, { duration: 1050, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true
-    );
-    return () => {
-      cancelAnimation(flamePulse);
-    };
-  }, [reducedMotion, streak.currentStreak, flamePulse]);
 
   const totals = useMemo(() => {
     let calories = 0;
@@ -512,129 +423,40 @@ export default function TodayScreen() {
     [db, bumpDataVersion, showToast, t]
   );
 
-  const handleUndoDelete = useCallback(
-    async (mealId: string) => {
-      const pending = pendingDeletesRef.current.get(mealId);
-      if (!db || !pending) {
-        return;
-      }
-      clearTimeout(pending.timer);
-      pendingDeletesRef.current.delete(mealId);
-
-      // The row (and thumbnail) were never removed, so clearing the
-      // soft-delete stamp restores the meal exactly as it was.
-      let restored = false;
-      try {
-        restored = await restoreMeal(db, mealId);
-      } catch {
-        restored = false;
-      }
-      setPendingDeleteMap((prev) => {
-        const next = { ...prev };
-        delete next[mealId];
-        return next;
-      });
-      if (!restored) {
-        // Already purged (window expired) — nothing to bring back.
-        bumpDataVersion();
-        return;
-      }
-      // The restored meal counts toward Frequent again right away.
-      void loadFrequent('preserve');
-
-      if (pending.meal.dateKey === selectedDateKey) {
-        setMeals((prev) => {
-          if (prev.some((m) => m.id === mealId)) {
-            return prev;
-          }
-          return [...prev, pending.meal].sort((a, b) =>
-            a.eatenAt.localeCompare(b.eatenAt)
-          );
-        });
-      }
-
-      hapticSuccess();
-      showToast({
-        message: t('today.mealRestored'),
-        tone: 'success',
-        durationMs: 1800,
-      });
-    },
-    [db, bumpDataVersion, loadFrequent, selectedDateKey, showToast, t]
-  );
-
   const handleDeleteMeal = useCallback(
     (meal: Meal) => {
-      if (!db || pendingDeletesRef.current.has(meal.id)) {
+      if (!db || useMealDeleteStore.getState().isPendingOrCommitting(meal.id)) {
         return;
       }
       setOpenMealId((prev) => (prev === meal.id ? null : prev));
-
-      // Instant UI removal; DB row is only soft-deleted until the
-      // 5s undo window expires, then purged with its thumbnail.
       setMeals((prev) => prev.filter((m) => m.id !== meal.id));
-      setPendingDeleteMap((prev) => ({ ...prev, [meal.id]: meal }));
-      hapticWarning();
 
-      const timer = setTimeout(() => {
-        const entry = pendingDeletesRef.current.get(meal.id);
-        if (!entry) {
-          return;
-        }
-        pendingDeletesRef.current.delete(meal.id);
-        committingDeletesRef.current.add(meal.id);
-        void (async () => {
-          try {
-            const purged = await purgeSoftDeletedMeals(
-              db,
-              softDeleteCutoffIso(new Date())
+      useMealDeleteStore.getState().scheduleSoftDelete({
+        db,
+        meal,
+        deletedMessage: t('today.mealDeleted', { title: meal.title }),
+        restoredMessage: t('today.mealRestored'),
+        failedMessage: t('today.deleteFailed'),
+        restoreFailedMessage: t('today.restoreFailed'),
+        undoLabel: t('common.undo'),
+        retryLabel: t('common.retry'),
+        bumpDataVersion,
+        onAfterSoftDelete: () => {
+          void loadFrequent('preserve');
+        },
+        onAfterRestore: (restoredMeal) => {
+          void loadFrequent('preserve');
+          if (restoredMeal.dateKey === selectedDateKey) {
+            setMeals((prev) =>
+              prev.some((m) => m.id === restoredMeal.id)
+                ? prev
+                : [...prev, restoredMeal].sort((a, b) =>
+                    a.eatenAt.localeCompare(b.eatenAt)
+                  )
             );
-            for (const ref of purged) {
-              await deleteThumbnail(ref.photoLocalUri);
-            }
-          } finally {
-            committingDeletesRef.current.delete(meal.id);
-            bumpDataVersion();
-          }
-        })();
-      }, UNDO_DELETE_DELAY_MS);
-
-      pendingDeletesRef.current.set(meal.id, { meal, timer });
-
-      showToast({
-        message: t('today.mealDeleted', { title: meal.title }),
-        tone: 'warning',
-        actionLabel: t('common.undo'),
-        durationMs: UNDO_DELETE_DELAY_MS,
-        onAction: () => void handleUndoDelete(meal.id),
-      });
-
-      void softDeleteMeal(db, meal.id).then(
-        (ok) => {
-          if (ok) {
-            // Soft-deleted meals stop counting toward Frequent now,
-            // not only when the undo window purges the row.
-            void loadFrequent('preserve');
-          }
-          if (!ok && pendingDeletesRef.current.has(meal.id)) {
-            // Already gone (e.g. deleted elsewhere): settle as purged.
-            clearTimeout(timer);
-            pendingDeletesRef.current.delete(meal.id);
-            bumpDataVersion();
           }
         },
-        () => {
-          // Soft delete failed: roll the optimistic removal back.
-          if (!pendingDeletesRef.current.has(meal.id)) {
-            return;
-          }
-          clearTimeout(timer);
-          pendingDeletesRef.current.delete(meal.id);
-          setPendingDeleteMap((prev) => {
-            const next = { ...prev };
-            delete next[meal.id];
-            return next;
-          });
+        onRollback: () => {
           if (meal.dateKey === selectedDateKey) {
             setMeals((prev) =>
               prev.some((m) => m.id === meal.id)
@@ -644,23 +466,10 @@ export default function TodayScreen() {
                   )
             );
           }
-          showToast({
-            message: t('today.deleteFailed'),
-            tone: 'warning',
-            durationMs: 2600,
-          });
-        }
-      );
+        },
+      });
     },
-    [
-      db,
-      bumpDataVersion,
-      handleUndoDelete,
-      loadFrequent,
-      selectedDateKey,
-      showToast,
-      t,
-    ]
+    [db, bumpDataVersion, loadFrequent, selectedDateKey, t]
   );
 
   // Swipe copy (UX Quick Wins #3): duplicate at the current time,
@@ -704,101 +513,41 @@ export default function TodayScreen() {
 
   // Frequent undo: the just-logged clone goes through the same
   // soft-delete mechanism as swipe delete (hidden now, thumbnail
-  // kept, hard purge after the 5s window) and the card reverts to
-  // its pre-log snapshot in place.
+  // kept, hard purge after the 5s window) and the card recomputes
+  // from valid records in place so chained undos never leave stale ids.
   const handleUndoFrequentLog = useCallback(
-    (clone: Meal, previousCard: FrequentMeal) => {
-      if (!db || pendingDeletesRef.current.has(clone.id)) {
+    (clone: Meal) => {
+      if (!db || useMealDeleteStore.getState().isPendingOrCommitting(clone.id)) {
         return;
       }
-      frequentLoadSeqRef.current += 1;
+      suppressFrequentForVersionRef.current = null;
       setMeals((prev) => prev.filter((m) => m.id !== clone.id));
-      setPendingDeleteMap((prev) => ({ ...prev, [clone.id]: clone }));
-      setFrequentCards((prev) =>
-        prev.map((card) => (card.key === previousCard.key ? previousCard : card))
-      );
-      hapticWarning();
 
-      const timer = setTimeout(() => {
-        const entry = pendingDeletesRef.current.get(clone.id);
-        if (!entry) {
-          return;
-        }
-        pendingDeletesRef.current.delete(clone.id);
-        committingDeletesRef.current.add(clone.id);
-        void (async () => {
-          try {
-            const purged = await purgeSoftDeletedMeals(
-              db,
-              softDeleteCutoffIso(new Date())
-            );
-            for (const ref of purged) {
-              await deleteThumbnail(ref.photoLocalUri);
-            }
-          } finally {
-            committingDeletesRef.current.delete(clone.id);
-            bumpDataVersion();
-          }
-        })();
-      }, UNDO_DELETE_DELAY_MS);
-
-      pendingDeletesRef.current.set(clone.id, { meal: clone, timer });
-
-      // Totals/list refresh from the DB (the pending-delete filter
-      // hides the clone meanwhile); the frequent row was already
-      // reverted locally and must not re-sort.
-      suppressFrequentReloadRef.current += 1;
-      bumpDataVersion();
-
-      void softDeleteMeal(db, clone.id).then(
-        (ok) => {
-          if (!ok && pendingDeletesRef.current.has(clone.id)) {
-            clearTimeout(timer);
-            pendingDeletesRef.current.delete(clone.id);
-            bumpDataVersion();
-          }
+      useMealDeleteStore.getState().scheduleSoftDelete({
+        db,
+        meal: clone,
+        silent: true,
+        failedMessage: t('today.deleteFailed'),
+        bumpDataVersion,
+        onAfterSoftDelete: () => {
+          void loadFrequent('preserve');
         },
-        () => {
-          // Soft delete failed: the log stands, roll the undo back.
-          if (!pendingDeletesRef.current.has(clone.id)) {
-            return;
+        onRollback: () => {
+          if (clone.dateKey === selectedDateKey) {
+            setMeals((prev) =>
+              prev.some((m) => m.id === clone.id)
+                ? prev
+                : [...prev, clone].sort((a, b) =>
+                    a.eatenAt.localeCompare(b.eatenAt)
+                  )
+            );
           }
-          clearTimeout(timer);
-          pendingDeletesRef.current.delete(clone.id);
-          setPendingDeleteMap((prev) => {
-            const next = { ...prev };
-            delete next[clone.id];
-            return next;
-          });
-          setMeals((prev) =>
-            prev.some((m) => m.id === clone.id)
-              ? prev
-              : [...prev, clone].sort((a, b) =>
-                  a.eatenAt.localeCompare(b.eatenAt)
-                )
-          );
-          setFrequentCards((prev) =>
-            prev.map((card) =>
-              card.key === previousCard.key
-                ? {
-                    ...previousCard,
-                    count: previousCard.count + 1,
-                    lastEatenAt: clone.eatenAt,
-                    lastDateKey: clone.dateKey,
-                    latestMealId: clone.id,
-                  }
-                : card
-            )
-          );
-          showToast({
-            message: t('today.deleteFailed'),
-            tone: 'warning',
-            durationMs: 2600,
-          });
-        }
-      );
+          void loadFrequent('preserve');
+        },
+      });
+      void loadFrequent('preserve');
     },
-    [db, bumpDataVersion, showToast, t]
+    [db, bumpDataVersion, loadFrequent, selectedDateKey, t]
   );
 
   // Frequent one-tap log: clone the group's most recent meal into
@@ -813,7 +562,19 @@ export default function TodayScreen() {
       loggingFrequentKeysRef.current.add(card.key);
       setLoggingFrequentKeys(new Set(loggingFrequentKeysRef.current));
       try {
-        const source = await getMealById(db, card.latestMealId);
+        const isHidden = useMealDeleteStore.getState().isPendingOrCommitting;
+        let latestCard: FrequentMeal | undefined;
+        let source = isHidden(card.latestMealId)
+          ? null
+          : await getMealById(db, card.latestMealId);
+        if (!source) {
+          const excludeIds = useMealDeleteStore.getState().getHiddenMealIds();
+          const refreshed = await getFrequentMeals(db, new Date(), excludeIds);
+          latestCard = refreshed.find((entry) => entry.key === card.key);
+          if (latestCard) {
+            source = await getMealById(db, latestCard.latestMealId);
+          }
+        }
         if (!source) {
           throw new Error('frequent source meal missing');
         }
@@ -825,12 +586,14 @@ export default function TodayScreen() {
               : null;
           },
         });
+        const baseCard = latestCard ?? card;
+        frequentLoadSeqRef.current += 1;
         setFrequentCards((prev) =>
           prev.map((entry) =>
             entry.key === card.key
               ? {
                   ...entry,
-                  count: entry.count + 1,
+                  count: baseCard.count + 1,
                   lastEatenAt: clone.eatenAt,
                   lastDateKey: clone.dateKey,
                   latestMealId: clone.id,
@@ -844,10 +607,12 @@ export default function TodayScreen() {
               : entry
           )
         );
-        suppressFrequentReloadRef.current += 1;
+        suppressFrequentForVersionRef.current =
+          useAppStore.getState().dataVersion + 1;
         bumpDataVersion();
         hapticSuccess();
         showToast({
+          key: `frequent-log:${clone.id}`,
           message: t('frequent.loggedToast', {
             title: clone.title,
             kcal: Math.round(clone.totalCalories),
@@ -855,7 +620,7 @@ export default function TodayScreen() {
           tone: 'success',
           actionLabel: t('common.undo'),
           durationMs: UNDO_DELETE_DELAY_MS,
-          onAction: () => handleUndoFrequentLog(clone, card),
+          onAction: () => handleUndoFrequentLog(clone),
         });
       } catch {
         hapticWarning();
@@ -970,12 +735,31 @@ export default function TodayScreen() {
     [db, frequentCards, handleUndoHideFrequent, showToast, t]
   );
 
-  const handleSwipeDateShift = useCallback(
-    (deltaDays: number) => {
-      hapticSelection();
-      setSelectedDateKey(shiftDateKey(selectedDateKey, deltaDays));
+  const handleSelectDateKey = useCallback(
+    (nextKey: string) => {
+      if (nextKey !== selectedDateKey) {
+        useToastStore.getState().dismissToastByKey(GOAL_ACHIEVED_TOAST_KEY);
+      }
+      setSelectedDateKey(nextKey);
     },
     [selectedDateKey, setSelectedDateKey]
+  );
+
+  const handleSwipeDateShift = useCallback(
+    (deltaDays: number) => {
+      const nextKey = shiftDateKey(selectedDateKey, deltaDays);
+      if (deltaDays > 0 && nextKey > todayKey) {
+        if (selectedDateKey >= todayKey) {
+          return;
+        }
+        hapticSelection();
+        handleSelectDateKey(todayKey);
+        return;
+      }
+      hapticSelection();
+      handleSelectDateKey(nextKey);
+    },
+    [selectedDateKey, todayKey, handleSelectDateKey]
   );
 
   const heroSwipeGesture = usePanGesture({
@@ -992,7 +776,10 @@ export default function TodayScreen() {
     },
     onDeactivate: (event) => {
       'worklet';
-      heroShiftX.value = withSpring(0, BENTO_SPRING_SNAPPY);
+      heroShiftX.value = withSpring(0, MOTION_SPRING_SNAP);
+      if (event.canceled) {
+        return;
+      }
       if (event.translationX < -52 || event.velocityX < -420) {
         scheduleOnRN(handleSwipeDateShift, 1);
       } else if (event.translationX > 52 || event.velocityX > 420) {
@@ -1012,6 +799,18 @@ export default function TodayScreen() {
     (isVisible, prevVisible) => {
       if (isVisible !== prevVisible) {
         scheduleOnRN(setStickyVisible, isVisible);
+      }
+    }
+  );
+
+  useAnimatedReaction(
+    () => scrollY.value,
+    (y) => {
+      const shouldReportTop = y <= 24 && lastReportedScrollY.value > 24;
+      const shouldReportDelta = Math.abs(y - lastReportedScrollY.value) >= 12;
+      if (shouldReportTop || shouldReportDelta) {
+        lastReportedScrollY.value = y;
+        scheduleOnRN(reportTabBarScroll, y);
       }
     }
   );
@@ -1038,18 +837,6 @@ export default function TodayScreen() {
   const heroPanStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: heroShiftX.value }],
   }));
-
-  const emptyIconStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: emptyFloatY.value }],
-  }));
-
-  const flameStyle = useAnimatedStyle(() => {
-    const scale = interpolate(flamePulse.value, [0, 1], [1, 1.12]);
-    const rotateDeg = interpolate(flamePulse.value, [0, 1], [-2, 3]);
-    return {
-      transform: [{ scale }, { rotate: `${rotateDeg}deg` }],
-    };
-  });
 
   if (!profile) {
     return null;
@@ -1083,8 +870,8 @@ export default function TodayScreen() {
           }}
         >
           <GlassCard
+            variant="glass"
             strong
-            blurOnAndroid
             radius={RADII.pill}
             contentStyle={styles.stickyContent}
           >
@@ -1150,7 +937,7 @@ export default function TodayScreen() {
                       hitSlop={8}
                       onPress={() => {
                         hapticSelection();
-                        setSelectedDateKey(todayKey);
+                        handleSelectDateKey(todayKey);
                       }}
                       style={[
                         styles.backTodayPill,
@@ -1179,23 +966,25 @@ export default function TodayScreen() {
                 </Text>
               </View>
 
-              <GlassCard
-                radius={RADII.pill}
-                contentStyle={styles.streakPillContent}
-              >
-                <Animated.View style={flameStyle}>
-                  <Flame size={16} color={colors.brandPrimary} />
-                </Animated.View>
-                <Text
+              {streak.currentStreak > 0 && (
+                <View
                   style={[
-                    styles.streakText,
-                    tabularNums(),
-                    { color: colors.textPrimary },
+                    styles.streakPill,
+                    { backgroundColor: colors.brandPrimarySoft },
                   ]}
                 >
-                  {t('today.streakBadge', { count: streak.currentStreak })}
-                </Text>
-              </GlassCard>
+                  <Flame size={13} color={colors.brandPrimary} />
+                  <Text
+                    style={[
+                      styles.streakText,
+                      tabularNums(),
+                      { color: colors.brandPrimary },
+                    ]}
+                  >
+                    {t('today.streakBadge', { count: streak.currentStreak })}
+                  </Text>
+                </View>
+              )}
             </View>
           </BentoEntrance>
 
@@ -1205,7 +994,7 @@ export default function TodayScreen() {
               todayKey={todayKey}
               summariesByDate={summariesByDate}
               targetCalories={targetCalories}
-              onSelectDateKey={setSelectedDateKey}
+              onSelectDateKey={handleSelectDateKey}
               locale={profile.locale}
             />
           </BentoEntrance>
@@ -1218,7 +1007,7 @@ export default function TodayScreen() {
             <GestureDetector gesture={heroSwipeGesture}>
               <Animated.View style={heroPanStyle}>
                 <GlassCard
-                  variant="hero"
+                  variant="solid"
                   radius={RADII.xxl}
                   contentStyle={styles.heroContent}
                 >
@@ -1226,7 +1015,15 @@ export default function TodayScreen() {
                     consumed={totals.calories}
                     target={targetCalories}
                     dateKey={loadedDateKey ?? selectedDateKey}
+                    activeDateKey={selectedDateKey}
                     layout="horizontal"
+                  />
+
+                  <View
+                    style={[
+                      styles.heroSectionDivider,
+                      { backgroundColor: colors.borderSubtle },
+                    ]}
                   />
 
                   <View style={styles.macrosGrid}>
@@ -1236,7 +1033,7 @@ export default function TodayScreen() {
                       consumed={totals.protein}
                       target={profile.targetProteinG}
                       color={colors.macroProtein}
-                      delayMs={70}
+                      delayMs={0}
                       animateKey={loadedDateKey ?? selectedDateKey}
                     />
                     <MacroProgressBar
@@ -1245,7 +1042,7 @@ export default function TodayScreen() {
                       consumed={totals.carbs}
                       target={profile.targetCarbsG}
                       color={colors.macroCarbs}
-                      delayMs={150}
+                      delayMs={35}
                       animateKey={loadedDateKey ?? selectedDateKey}
                     />
                     <MacroProgressBar
@@ -1254,7 +1051,7 @@ export default function TodayScreen() {
                       consumed={totals.fat}
                       target={profile.targetFatG}
                       color={colors.macroFat}
-                      delayMs={230}
+                      delayMs={70}
                       animateKey={loadedDateKey ?? selectedDateKey}
                     />
                   </View>
@@ -1324,25 +1121,8 @@ export default function TodayScreen() {
               subtleOnUpdate
             >
               <GlassCard variant="solid" radius={18} contentStyle={styles.emptyContent}>
-                <Animated.View
-                  style={[
-                    styles.emptyIconCircle,
-                    { backgroundColor: colors.brandPrimarySoft },
-                    emptyIconStyle,
-                  ]}
-                >
-                  <Utensils size={26} color={colors.brandPrimary} />
-                </Animated.View>
-                <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>
                   {t('today.emptyTitle')}
-                </Text>
-                <Text
-                  style={[
-                    styles.emptySubtitle,
-                    { color: colors.textSecondary },
-                  ]}
-                >
-                  {t('today.emptySubtitle')}
                 </Text>
                 <Pressable
                   onPress={() => {
@@ -1351,25 +1131,24 @@ export default function TodayScreen() {
                   }}
                   style={({ pressed }) => [
                     styles.emptyCtaWrap,
-                    { opacity: pressed ? 0.88 : 1 },
+                    {
+                      backgroundColor: colors.ctaBg,
+                      opacity: pressed ? 0.88 : 1,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
                   ]}
                 >
-                  <LinearGradient
-                    colors={[colors.brandPrimary, colors.brandSecondary]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.emptyCta}
-                  >
-                    <Plus size={18} color={colors.textInverse} />
+                  <View style={styles.emptyCta}>
+                    <Plus size={16} color={colors.ctaInk} />
                     <Text
                       style={[
                         styles.emptyCtaText,
-                        { color: colors.textInverse },
+                        { color: colors.ctaInk },
                       ]}
                     >
                       {t('today.addFirstMeal')}
                     </Text>
-                  </LinearGradient>
+                  </View>
                 </Pressable>
               </GlassCard>
             </BentoEntrance>
@@ -1383,15 +1162,6 @@ export default function TodayScreen() {
                   ]}
                 >
                   {t('today.mealsHeading')}
-                </Text>
-                <Text
-                  style={[
-                    TYPOGRAPHY.caption,
-                    tabularNums(),
-                    { color: colors.textSecondary },
-                  ]}
-                >
-                  {t('today.mealsCount', { count: sortedMeals.length })}
                 </Text>
               </View>
 
@@ -1471,14 +1241,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   container: {
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 14,
     paddingBottom: 126,
   },
   headerRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
     gap: SPACING.md,
     paddingHorizontal: 2,
@@ -1499,92 +1269,84 @@ const styles = StyleSheet.create({
   },
   backTodayText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   pageTitle: {
     marginTop: 1,
   },
-  streakPillContent: {
+  streakPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
   },
   streakText: {
-    fontSize: 13.5,
-    fontWeight: '800',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   heroContent: {
-    padding: 14,
-    gap: 11,
+    padding: 20,
+    gap: 14,
+  },
+  heroSectionDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
   },
   labelTotalsText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
     textAlign: 'center',
-    marginTop: 8,
+    marginTop: 2,
   },
   macrosGrid: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    gap: 8,
+    gap: 12,
   },
   loadingBox: {
     paddingVertical: SPACING.xxl,
     alignItems: 'center',
   },
   emptyContent: {
-    padding: SPACING.xxl,
+    paddingHorizontal: 18,
+    paddingVertical: 20,
     alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  emptyIconCircle: {
-    width: 58,
-    height: 58,
-    borderRadius: RADII.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.xs,
+    gap: 12,
   },
   emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    fontWeight: '500',
     textAlign: 'center',
   },
   emptyCtaWrap: {
-    marginTop: SPACING.md,
     borderRadius: RADII.pill,
     overflow: 'hidden',
   },
   emptyCta: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.xl,
-    paddingVertical: SPACING.md,
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
     borderRadius: RADII.pill,
   },
   emptyCtaText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
   },
   mealsSection: {
     marginTop: 2,
-    gap: 9,
+    gap: 10,
   },
   mealsHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 3,
+    paddingHorizontal: 2,
   },
   mealsList: {
-    gap: 9,
+    gap: 8,
   },
 });

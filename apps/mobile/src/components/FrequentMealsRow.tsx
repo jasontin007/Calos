@@ -10,10 +10,9 @@ import {
   View,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { EyeOff, Heart } from 'lucide-react-native';
+import { EyeOff, Heart, Plus } from 'lucide-react-native';
 import type { FrequentMeal } from '../services/frequent-meals';
 import { hapticMedium } from '../services/haptics';
-import { mealEmoji } from '../services/meal-emoji';
 import {
   checkThumbnailExists,
   resolveThumbnailUri,
@@ -23,9 +22,10 @@ import {
   RADII,
   SPACING,
   TYPOGRAPHY,
-  getMealTypeAccent,
   tabularNums,
 } from '../theme/tokens';
+import { LiquidGlassSurface } from './LiquidGlassSurface';
+import { MealCategoryIcon } from './MealCategoryIcon';
 
 export interface FrequentMealsRowProps {
   cards: FrequentMeal[];
@@ -70,8 +70,7 @@ function formatLastDateLabel(
 }
 
 function FrequentThumbnail({ card }: { card: FrequentMeal }) {
-  const { colors, isDark } = useTheme();
-  const accent = getMealTypeAccent(card.mealType, isDark);
+  const { colors } = useTheme();
   const uri = resolveThumbnailUri(card.photoLocalUri);
   const [valid, setValid] = useState(Boolean(uri));
 
@@ -97,8 +96,7 @@ function FrequentThumbnail({ card }: { card: FrequentMeal }) {
       style={[
         styles.thumbBox,
         {
-          backgroundColor: valid && uri ? colors.bgSubtle : accent.tint,
-          borderColor: colors.borderSubtle,
+          backgroundColor: colors.bgSubtle,
         },
       ]}
     >
@@ -110,9 +108,11 @@ function FrequentThumbnail({ card }: { card: FrequentMeal }) {
           onError={() => setValid(false)}
         />
       ) : (
-        <Text style={styles.thumbEmoji}>
-          {mealEmoji(card.title)}
-        </Text>
+        <MealCategoryIcon
+          title={card.title}
+          size={17}
+          color={colors.textSecondary}
+        />
       )}
     </View>
   );
@@ -140,7 +140,8 @@ export function FrequentMealsRow({
   const { t } = useTranslation();
   const [menuCard, setMenuCard] = useState<FrequentMeal | null>(null);
 
-  if (!loaded) {
+  // Approved subtraction #1: hide Frequent section completely until >= 2 logs exist.
+  if (!loaded || cards.length === 0) {
     return null;
   }
 
@@ -153,36 +154,13 @@ export function FrequentMealsRow({
         <Text style={[TYPOGRAPHY.sectionTitle, { color: colors.textPrimary }]}>
           {t('frequent.title')}
         </Text>
-        {cards.length > 0 && (
-          <Text
-            style={[TYPOGRAPHY.caption, { color: colors.textSecondary }]}
-          >
-            {t('frequent.longPressHint')}
-          </Text>
-        )}
       </View>
 
-      {cards.length === 0 ? (
-        <View
-          style={[
-            styles.emptyCard,
-            {
-              backgroundColor: colors.bgSurface,
-              borderColor: colors.borderSubtle,
-            },
-          ]}
-        >
-          <Text style={styles.emptyEmoji}>🍜</Text>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-            {t('frequent.emptyHint')}
-          </Text>
-        </View>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.cardsRow}
-        >
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.cardsRow}
+      >
           {cards.map((card) => {
             const logging = loggingKeys.has(card.key);
             return (
@@ -201,70 +179,51 @@ export function FrequentMealsRow({
                   {
                     backgroundColor: colors.bgSurface,
                     borderColor: colors.borderSubtle,
-                    opacity: logging ? 0.6 : pressed ? 0.88 : 1,
+                    opacity: logging ? 0.6 : pressed ? 0.9 : 1,
                     transform: [{ scale: pressed && !logging ? 0.97 : 1 }],
                   },
                 ]}
               >
                 <FrequentThumbnail card={card} />
-                <Text
-                  numberOfLines={2}
-                  style={[styles.cardName, { color: colors.textPrimary }]}
-                >
-                  {card.title}
-                </Text>
-                <Text
-                  style={[
-                    styles.cardKcal,
-                    tabularNums(),
-                    { color: colors.brandPrimary },
-                  ]}
-                >
-                  {Math.round(card.totalCalories)} {t('common.kcal')}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.cardMeta,
-                    tabularNums(),
-                    { color: colors.textSecondary },
-                  ]}
-                >
-                  {t('frequent.timesCount', { count: card.count })}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.cardMeta, { color: colors.textSecondary }]}
-                >
-                  {lastLabel(card)}
-                </Text>
+                <View style={styles.cardMetaCol}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.cardName, { color: colors.textPrimary }]}
+                  >
+                    {card.title}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.cardSub,
+                      tabularNums(),
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {Math.round(card.totalCalories).toLocaleString()}{' '}
+                    {t('common.kcal')} ·{' '}
+                    {t('frequent.timesCount', { count: card.count })}
+                  </Text>
+                </View>
                 <View
                   style={[
-                    styles.logPill,
-                    { backgroundColor: colors.brandPrimarySoft },
+                    styles.quickPlusBtn,
+                    { backgroundColor: colors.bgSubtle },
                   ]}
                 >
                   {logging ? (
                     <ActivityIndicator
                       size="small"
-                      color={colors.brandPrimary}
+                      color={colors.textPrimary}
                     />
                   ) : (
-                    <Text
-                      style={[
-                        styles.logPillText,
-                        { color: colors.brandPrimary },
-                      ]}
-                    >
-                      {t('frequent.logNow')}
-                    </Text>
+                    <Plus size={16} color={colors.textPrimary} />
                   )}
                 </View>
               </Pressable>
             );
           })}
         </ScrollView>
-      )}
 
       {menuCard && (
         <Modal
@@ -276,15 +235,15 @@ export function FrequentMealsRow({
         >
           <Pressable style={styles.backdrop} onPress={() => setMenuCard(null)}>
             <Pressable
-              style={[
-                styles.menuCard,
-                {
-                  backgroundColor: colors.bgSurface,
-                  borderColor: colors.borderSubtle,
-                },
-              ]}
+              style={styles.menuCardWrap}
               onPress={() => {}}
             >
+              <LiquidGlassSurface
+                radius={RADII.xl}
+                fallbackBg={colors.bgSurface}
+                fallbackBorder={colors.glassBorder}
+                contentStyle={styles.menuCard}
+              >
               <Text
                 numberOfLines={2}
                 style={[styles.menuTitle, { color: colors.textPrimary }]}
@@ -400,6 +359,7 @@ export function FrequentMealsRow({
                   {t('common.cancel')}
                 </Text>
               </Pressable>
+              </LiquidGlassSurface>
             </Pressable>
           </Pressable>
         </Modal>
@@ -421,58 +381,52 @@ const styles = StyleSheet.create({
   cardsRow: {
     gap: 10,
     paddingBottom: 2,
-    paddingHorizontal: 1,
   },
   card: {
-    width: 128,
+    minWidth: 208,
+    maxWidth: 248,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     borderWidth: 1,
-    borderRadius: RADII.lg,
-    padding: 12,
+    borderRadius: 16,
+    padding: 10,
   },
   thumbBox: {
-    height: 52,
-    borderRadius: 10,
-    borderWidth: 1,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    marginBottom: 8,
+    flexShrink: 0,
   },
   thumbImg: {
     width: '100%',
     height: '100%',
   },
-  thumbEmoji: {
-    fontSize: 26,
+  cardMetaCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
   },
   cardName: {
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 17,
-    minHeight: 34,
-  },
-  cardKcal: {
-    fontSize: 15,
-    fontWeight: '800',
-    marginTop: 2,
-  },
-  cardMeta: {
-    fontSize: 10.5,
+    fontSize: 13.5,
     fontWeight: '600',
-    lineHeight: 15,
-    marginTop: 1,
+    lineHeight: 18,
   },
-  logPill: {
-    marginTop: 8,
-    borderRadius: 9,
-    paddingVertical: 6,
+  cardSub: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    lineHeight: 15,
+  },
+  quickPlusBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: RADII.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 28,
-  },
-  logPillText: {
-    fontSize: 12,
-    fontWeight: '700',
+    flexShrink: 0,
   },
   emptyCard: {
     borderWidth: 1,
@@ -499,12 +453,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.xl,
   },
-  menuCard: {
+  menuCardWrap: {
     width: '100%',
     maxWidth: 360,
     alignSelf: 'center',
-    borderWidth: 1,
-    borderRadius: RADII.xl,
+  },
+  menuCard: {
     padding: SPACING.lg,
     gap: SPACING.sm,
   },

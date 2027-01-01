@@ -23,6 +23,10 @@
         "backgroundColor": "#0d544a"
       }
     },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
     "plugins": [
       "expo-router",
       "expo-sqlite",
